@@ -157,6 +157,10 @@ bestehenden API-Grenze von 150 Jahren. Keine zweite Standardliste pflegen.
 Eine leere Filterauswahl in der Oberfläche zeigt keine Ergebnisse und sperrt
 den CSV-Export; die API behält ihre Standardwerte bei weggelassenen Filtern.
 
+Für den SVU erzeugt die Ehrungsliste Jubiläumsurkunden vor der Verleihung ohne
+Ehrungsvermerk. Der Druck verwendet dieselben Auswahlregeln wie der Bericht.
+Die Vorlage enthält nur Wappen und Schmuckband, keine eingescannte Unterschrift.
+
 ## Readiness
 
 - `/api/live` checks only that the HTTP server can respond. Keep it independent
