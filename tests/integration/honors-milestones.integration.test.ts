@@ -89,6 +89,24 @@ describe.skipIf(!process.env.DATABASE_URL?.includes("svuwv_test"))(
         code: "NOT_FOUND",
       });
     });
+    it("combines the selected milestones once each into one PDF", async () => {
+      const input = { year: YEAR, month: 12, jubilaeen: [25, 30, 25] };
+      const proc = appRouter.reports.jubilaeumsurkunden;
+      const svu = { context: context("vorstand", "svu") };
+      const { base64, filename } = await call(proc, input, svu);
+      expect(filename).toBe(`Jubiläumsurkunden-${YEAR}.pdf`);
+      expect(
+        Buffer.from(base64, "base64")
+          .toString("latin1")
+          .match(/\/Type \/Page\b/g),
+      ).toHaveLength(2);
+      await expect(call(proc, { ...input, jubilaeen: [] }, svu)).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+      });
+      await expect(
+        call(proc, input, { context: context("readonly", "svu") }),
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    });
     it("exports the additional milestones and honors an explicit narrower filter", async () => {
       const csv = await call(
         appRouter.reports.ehrungenExport,
