@@ -10,12 +10,12 @@ import { appRouter } from "~/server/orpc/router";
 const YEAR = 2090;
 const marker = `HonorsMilestones-${Date.now()}`;
 const ids: string[] = [];
-const context = (): AppContext => ({
+const context = (role = "readonly", key = marker): AppContext => ({
   db: db(),
-  tenant: { key: marker, databaseUrl: "" },
+  tenant: { key, databaseUrl: "" },
   headers: new Headers(),
   session: {
-    user: { id: marker, email: "honors@example.test", role: "readonly" },
+    user: { id: marker, email: "honors@example.test", role },
     session: { id: marker, userId: marker },
   } as unknown as Session,
   requestId: marker,
@@ -69,6 +69,25 @@ describe.skipIf(!process.env.DATABASE_URL?.includes("svuwv_test"))(
       expect(ours).toHaveLength(26);
       for (const year of [30, 35, 45, 55, 65, 80, 150])
         expect(ours.some((m) => m.vorname === `Jubilaeum${year}`)).toBe(true);
+    });
+    it("prints a due SVU certificate without recording the award", async () => {
+      const input = { memberId: ids[0]!, year: YEAR, jubilee: 25, month: 12 };
+      const procedure = appRouter.reports.jubilaeumsurkunde;
+      const svu = { context: context("vorstand", "svu") };
+      const result = await call(procedure, input, svu);
+      expect(Buffer.from(result.base64, "base64").subarray(0, 5).toString()).toBe("%PDF-");
+      expect(result.filename).toContain("25-Jahre.pdf");
+      const awards = await call(appRouter.ehrungen.forMember, { memberId: input.memberId }, svu);
+      expect(awards).toHaveLength(0);
+      await expect(call(procedure, { ...input, jubilee: 30 }, svu)).rejects.toMatchObject({
+        code: "NOT_FOUND",
+      });
+      await expect(
+        call(procedure, input, { context: context("readonly", "svu") }),
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+      await expect(call(procedure, input, { context: context("vorstand") })).rejects.toMatchObject({
+        code: "NOT_FOUND",
+      });
     });
     it("exports the additional milestones and honors an explicit narrower filter", async () => {
       const csv = await call(

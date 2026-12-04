@@ -41,6 +41,18 @@ export type Release = {
  */
 export const RELEASES: Release[] = [
   {
+    version: "6.1.0",
+    date: "2026-12-04",
+    title: "Jubiläumsurkunden für den SVU",
+    changes: [
+      {
+        category: "feature",
+        description:
+          "Unter Berichte > Ehrungen können Sie SVU-Urkunden mit Wappen und Schmuckband schon vor der Verleihung drucken. Den Urkundenmonat wählen Sie in der Liste.",
+      },
+    ],
+  },
+  {
     version: "6.0.1",
     date: "2026-11-10",
     changes: [
