@@ -41,6 +41,17 @@ export type Release = {
  */
 export const RELEASES: Release[] = [
   {
+    version: "6.2.0",
+    date: "2026-12-04",
+    changes: [
+      {
+        category: "feature",
+        description:
+          "Die SVU-Ehrungsliste erstellt alle Urkunden der ausgewählten Jubiläumsstufen als gemeinsames PDF mit einer A4-Seite pro Mitglied.",
+      },
+    ],
+  },
+  {
     version: "6.1.0",
     date: "2026-12-04",
     title: "Jubiläumsurkunden für den SVU",

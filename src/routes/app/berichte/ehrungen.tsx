@@ -104,6 +104,12 @@ function EhrungenPage() {
     onError: (e: Error) => toast.error("Urkunde fehlgeschlagen", { description: e.message }),
   });
 
+  const sammeldruck = useMutation({
+    mutationFn: () => orpc.reports.jubilaeumsurkunden({ year, month, jubilaeen: selected }),
+    onSuccess: (pdf) => triggerDocumentDownload(pdf),
+    onError: (e: Error) => toast.error("Sammeldruck fehlgeschlagen", { description: e.message }),
+  });
+  const anzahlUrkunden = data.data?.groups.reduce((sum, g) => sum + g.members.length, 0) ?? 0;
   const remove = useMutation({
     mutationFn: (id: string) => orpc.ehrungen.remove({ id }),
     onSuccess: async () => {
@@ -140,11 +146,22 @@ function EhrungenPage() {
             gewählten Jahr. Erfasste Ehrungen lassen sich als Urkunde drucken.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {canEdit && data.data?.svuUrkunde && (
+            <Button
+              disabled={!anzahlUrkunden || sammeldruck.isPending}
+              onClick={() => sammeldruck.mutate()}
+            >
+              <Download className="size-4" />{" "}
+              {sammeldruck.isPending
+                ? "PDF wird erstellt…"
+                : `Alle Urkunden als PDF (${anzahlUrkunden})`}
+            </Button>
+          )}
           <Button variant="outline" onClick={() => window.print()}>
-            <Printer className="size-4" /> Drucken
+            <Printer className="size-4" /> Liste drucken
           </Button>
-          <Button onClick={exportCsv} disabled={selected.length === 0}>
+          <Button variant="outline" onClick={exportCsv} disabled={selected.length === 0}>
             <Download className="size-4" /> Als CSV exportieren
           </Button>
         </div>
