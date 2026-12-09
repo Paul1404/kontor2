@@ -21,6 +21,11 @@ export const Route = createFileRoute("/app/berichte/ehrungen")({
 
 const ALL_JUBILAEEN = [...STANDARD_JUBILAEEN];
 
+const MONTHS = Array.from({ length: 12 }, (_, index) => ({
+  number: index + 1,
+  label: new Date(2000, index, 1).toLocaleString("de-DE", { month: "long" }),
+}));
+
 function honorKey(memberId: string, jubilee: number): string {
   return `${memberId}:${jubilee}`;
 }
@@ -28,6 +33,7 @@ function honorKey(memberId: string, jubilee: number): string {
 function EhrungenPage() {
   const qc = useQueryClient();
   const [year, setYear] = useState(new Date().getUTCFullYear());
+  const [month, setMonth] = useState(new Date().getMonth() + 1);
   const [selected, setSelected] = useState<number[]>(ALL_JUBILAEEN);
 
   const me = useQuery({ queryKey: ["me"], queryFn: () => orpc.auth.me() });
@@ -91,6 +97,19 @@ function EhrungenPage() {
     onError: (e: Error) => toast.error("Urkunde fehlgeschlagen", { description: e.message }),
   });
 
+  const prepare = useMutation({
+    mutationFn: (row: { memberId: string; jubilee: number }) =>
+      orpc.reports.jubilaeumsurkunde({ ...row, year, month }),
+    onSuccess: (pdf) => triggerDocumentDownload(pdf),
+    onError: (e: Error) => toast.error("Urkunde fehlgeschlagen", { description: e.message }),
+  });
+
+  const sammeldruck = useMutation({
+    mutationFn: () => orpc.reports.jubilaeumsurkunden({ year, month, jubilaeen: selected }),
+    onSuccess: (pdf) => triggerDocumentDownload(pdf),
+    onError: (e: Error) => toast.error("Sammeldruck fehlgeschlagen", { description: e.message }),
+  });
+  const anzahlUrkunden = data.data?.groups.reduce((sum, g) => sum + g.members.length, 0) ?? 0;
   const remove = useMutation({
     mutationFn: (id: string) => orpc.ehrungen.remove({ id }),
     onSuccess: async () => {
@@ -113,7 +132,7 @@ function EhrungenPage() {
     return exportCsvFile(() => orpc.reports.ehrungenExport({ year, jubilaeen: selected }));
   }
 
-  const busy = record.isPending || urkunde.isPending;
+  const busy = record.isPending || urkunde.isPending || prepare.isPending;
 
   return (
     <div className="flex flex-col gap-6">
@@ -127,11 +146,22 @@ function EhrungenPage() {
             gewählten Jahr. Erfasste Ehrungen lassen sich als Urkunde drucken.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {canEdit && data.data?.svuUrkunde && (
+            <Button
+              disabled={!anzahlUrkunden || sammeldruck.isPending}
+              onClick={() => sammeldruck.mutate()}
+            >
+              <Download className="size-4" />{" "}
+              {sammeldruck.isPending
+                ? "PDF wird erstellt…"
+                : `Alle Urkunden als PDF (${anzahlUrkunden})`}
+            </Button>
+          )}
           <Button variant="outline" onClick={() => window.print()}>
-            <Printer className="size-4" /> Drucken
+            <Printer className="size-4" /> Liste drucken
           </Button>
-          <Button onClick={exportCsv} disabled={selected.length === 0}>
+          <Button variant="outline" onClick={exportCsv} disabled={selected.length === 0}>
             <Download className="size-4" /> Als CSV exportieren
           </Button>
         </div>
@@ -149,9 +179,9 @@ function EhrungenPage() {
           Vereinsjubiläum. Geburtstage finden Sie unter <em>Geburtstage</em>.
         </p>
         <p className="mt-2 text-xs text-muted-foreground">
-          Mit „Als geehrt vermerken“ halten Sie fest, dass die Ehrung vergeben wurde. Danach lässt
-          sich die Ehrenurkunde als PDF erzeugen. Bereits vermerkte Jubiläen erscheinen mit einem
-          Haken, damit niemand doppelt geehrt wird.
+          Mit „Als geehrt vermerken“ halten Sie fest, dass die Ehrung vergeben wurde. Die Urkunde
+          einer vermerkten Ehrung trägt das gespeicherte Verleihungsdatum. Bereits vermerkte
+          Jubiläen erscheinen mit einem Haken, damit niemand doppelt geehrt wird.
         </p>
       </InfoBox>
 
@@ -166,6 +196,22 @@ function EhrungenPage() {
             onChange={(e) => setYear(Number(e.target.value))}
             className="h-10 w-28 rounded-lg border border-input bg-card px-3 text-sm shadow-soft tabular-nums focus-visible:outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30"
           />
+          {canEdit && data.data?.svuUrkunde ? (
+            <label className="flex items-center gap-2 text-sm">
+              Urkundenmonat für offene Ehrungen
+              <select
+                value={month}
+                onChange={(e) => setMonth(Number(e.target.value))}
+                className="rounded-lg border border-input bg-card p-2"
+              >
+                {MONTHS.map((option) => (
+                  <option key={option.number} value={option.number}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : null}
           <div className="flex flex-wrap items-center gap-2">
             {ALL_JUBILAEEN.map((j) => {
               const on = selected.includes(j);
@@ -281,17 +327,32 @@ function EhrungenPage() {
                                 ) : null}
                               </div>
                             ) : canEdit ? (
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                className="print:hidden"
-                                disabled={busy}
-                                onClick={() =>
-                                  record.mutate({ memberId: m.id, jubilee: g.jubilee })
-                                }
-                              >
-                                Als geehrt vermerken
-                              </Button>
+                              <div className="flex flex-wrap items-center gap-2">
+                                {data.data?.svuUrkunde && (
+                                  <Button
+                                    variant="outline"
+                                    size="sm"
+                                    className="print:hidden"
+                                    disabled={busy || status.isPending || status.isError}
+                                    onClick={() =>
+                                      prepare.mutate({ memberId: m.id, jubilee: g.jubilee })
+                                    }
+                                  >
+                                    <Award className="size-4" /> Urkunde erstellen
+                                  </Button>
+                                )}
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  className="print:hidden"
+                                  disabled={busy}
+                                  onClick={() =>
+                                    record.mutate({ memberId: m.id, jubilee: g.jubilee })
+                                  }
+                                >
+                                  Als geehrt vermerken
+                                </Button>
+                              </div>
                             ) : (
                               <span className="text-xs text-muted-foreground">offen</span>
                             )}

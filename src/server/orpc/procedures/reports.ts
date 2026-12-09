@@ -1,3 +1,4 @@
+import { ORPCError } from "@orpc/server";
 import { and, asc, eq, ilike, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
 import * as v from "valibot";
 import { STANDARD_JUBILAEEN } from "~/lib/ehrungen";
@@ -16,6 +17,7 @@ import {
 } from "~/server/db/member-filters";
 import { abteilungenTable, memberAbteilungenTable } from "~/server/db/schema/abteilungen";
 import { contractsTable } from "~/server/db/schema/contracts";
+import { ehrungenTable } from "~/server/db/schema/ehrungen";
 import { sollStellungenTable } from "~/server/db/schema/fee-runs";
 import { feeTypesTable } from "~/server/db/schema/fee-types";
 import { membersTable } from "~/server/db/schema/members";
@@ -23,6 +25,8 @@ import { memberRef } from "~/server/domain/member";
 import { type CsvColumn, toCsv } from "~/server/lib/csv";
 import { authedProc, vorstandProc } from "~/server/orpc/base";
 import type { AppContext } from "~/server/orpc/context";
+import { renderPdfBase64 } from "~/server/pdf/renderer";
+import { SvuJubilaeumsurkunde, SvuSammelurkunden } from "~/server/pdf/templates/jubilaeumsurkunde";
 import { isRoundBirthday } from "~/server/reports/birthday";
 import { isExcludedFromJubilee, jubileeDateFor, jubileeYearFor } from "~/server/reports/jubilee";
 import { CACHE_NS, cached } from "~/server/search/cache";
@@ -231,9 +235,19 @@ type JubileeMemberRow = {
   jubilaeumsDatum: Date;
 };
 
+function urkundenName(member: JubileeMemberRow) {
+  const name = [member.vorname, member.nachname].filter(Boolean).join(" ").trim();
+  if (!name)
+    throw new ORPCError("PRECONDITION_FAILED", {
+      message: `Bitte den Namen für Mitglied ${memberRef(member)} eintragen.`,
+    });
+  return name;
+}
+
 async function loadEhrungen(
   db: AppContext["db"],
   input: v.InferOutput<typeof EhrungenInput>,
+  memberId?: string,
 ): Promise<{ year: number; groups: Array<{ jubilee: number; members: JubileeMemberRow[] }> }> {
   const jubilaeen = (input.jubilaeen?.length ? input.jubilaeen : STANDARD_JUBILAEEN)
     .slice()
@@ -249,6 +263,7 @@ async function loadEhrungen(
     ) as never,
   ];
 
+  if (memberId) conditions.push(eq(membersTable.id, memberId) as never);
   const rows = await db
     .select({
       id: membersTable.id,
@@ -588,8 +603,88 @@ export const reportsRouter = {
   }),
 
   ehrungen: authedProc.input(EhrungenInput).handler(async ({ context, input }) => {
-    return loadEhrungen(context.db, input);
+    return { ...(await loadEhrungen(context.db, input)), svuUrkunde: context.tenant.key === "svu" };
   }),
+
+  jubilaeumsurkunde: vorstandProc
+    .input(
+      v.object({
+        memberId: v.pipe(v.string(), v.uuid()),
+        year: YearInput.entries.year,
+        jubilee: v.picklist(STANDARD_JUBILAEEN),
+        month: v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(12)),
+      }),
+    )
+    .handler(async ({ context, input }) => {
+      if (context.tenant.key !== "svu") throw new ORPCError("NOT_FOUND");
+      const report = await loadEhrungen(
+        context.db,
+        { year: input.year, jubilaeen: [input.jubilee] },
+        input.memberId,
+      );
+      const member = report.groups[0]?.members[0];
+      if (!member)
+        throw new ORPCError("NOT_FOUND", { message: "Kein passendes Vereinsjubiläum gefunden." });
+      const name = urkundenName(member);
+      const { base64 } = await renderPdfBase64(
+        SvuJubilaeumsurkunde({
+          name,
+          jahre: input.jubilee,
+          datum: new Date(Date.UTC(input.year, input.month - 1, 1)),
+        }),
+      );
+      return {
+        base64,
+        filename: `Urkunde-${name.replace(/[^\p{L}\p{N}-]+/gu, "-")}-${input.jubilee}-Jahre.pdf`,
+      };
+    }),
+
+  jubilaeumsurkunden: vorstandProc
+    .input(
+      v.object({
+        year: YearInput.entries.year,
+        month: v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(12)),
+        jubilaeen: v.pipe(
+          v.array(v.picklist(STANDARD_JUBILAEEN)),
+          v.minLength(1),
+          v.maxLength(STANDARD_JUBILAEEN.length),
+        ),
+      }),
+    )
+    .handler(async ({ context, input }) => {
+      if (context.tenant.key !== "svu") throw new ORPCError("NOT_FOUND");
+      const jubilaeen = [...new Set(input.jubilaeen)];
+      const { groups } = await loadEhrungen(context.db, { year: input.year, jubilaeen });
+      const awards = await context.db
+        .select({
+          memberId: ehrungenTable.memberId,
+          jahre: ehrungenTable.jubilaeumJahre,
+          datum: ehrungenTable.verliehenAm,
+        })
+        .from(ehrungenTable)
+        .where(
+          and(
+            eq(ehrungenTable.jahr, input.year),
+            eq(ehrungenTable.kind, "vereinsjubilaeum"),
+            inArray(ehrungenTable.jubilaeumJahre, jubilaeen),
+            isNull(ehrungenTable.deletedAt),
+          ),
+        );
+      const dates = new Map(awards.map((a) => [`${a.memberId}:${a.jahre}`, new Date(a.datum)]));
+      const ceremony = new Date(Date.UTC(input.year, input.month - 1, 1));
+      const pages = groups.flatMap((group) =>
+        group.members.map((member) => ({
+          memberId: member.id,
+          name: urkundenName(member),
+          jahre: group.jubilee,
+          datum: dates.get(`${member.id}:${group.jubilee}`) ?? ceremony,
+        })),
+      );
+      if (!pages.length)
+        throw new ORPCError("NOT_FOUND", { message: "Keine Jubiläen für diese Auswahl." });
+      const { base64 } = await renderPdfBase64(SvuSammelurkunden(pages, input.year));
+      return { base64, filename: `Jubiläumsurkunden-${input.year}.pdf` };
+    }),
 
   ehrungenExport: authedProc.input(EhrungenInput).handler(async ({ context, input }) => {
     const data = await loadEhrungen(context.db, input);

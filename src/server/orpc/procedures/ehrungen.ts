@@ -1,6 +1,7 @@
 import { ORPCError } from "@orpc/server";
 import { and, desc, eq, inArray, isNull } from "drizzle-orm";
 import * as v from "valibot";
+import { jubilaeumTitel } from "~/lib/ehrungen";
 import { appendAudit } from "~/server/audit/log";
 import { allocateDocRef } from "~/server/db/doc-ref";
 import { ehrungenTable } from "~/server/db/schema/ehrungen";
@@ -13,6 +14,7 @@ import { buildEhrungsurkundeModel } from "~/server/pdf/ehrungsurkunde-model";
 import { resolveClubLogo } from "~/server/pdf/logo";
 import { renderPdfBase64 } from "~/server/pdf/renderer";
 import { EhrungsurkundeDocument } from "~/server/pdf/templates/ehrungsurkunde";
+import { SvuJubilaeumsurkunde } from "~/server/pdf/templates/jubilaeumsurkunde";
 import { presignDownload, putObject } from "~/server/s3/client";
 
 const ISO_DATE = v.pipe(v.string(), v.regex(/^\d{4}-\d{2}-\d{2}$/, "Datum muss YYYY-MM-DD sein."));
@@ -244,7 +246,18 @@ export const ehrungenRouter = {
       brandColor: org.primaryColor,
     });
 
-    const { base64 } = await renderPdfBase64(EhrungsurkundeDocument({ model }));
+    const { base64 } = await renderPdfBase64(
+      context.tenant.key === "svu" &&
+        ehrung.kind === "vereinsjubilaeum" &&
+        ehrung.jubilaeumJahre &&
+        ehrung.titel === jubilaeumTitel(ehrung.jubilaeumJahre)
+        ? SvuJubilaeumsurkunde({
+            name: empfaengerName,
+            jahre: ehrung.jubilaeumJahre,
+            datum: new Date(ehrung.verliehenAm),
+          })
+        : EhrungsurkundeDocument({ model }),
+    );
     const pdf = Buffer.from(base64, "base64");
     const filename = `Ehrenurkunde-${safeFilenamePart(docRef)}-${safeFilenamePart(empfaengerName)}.pdf`;
     const s3Key = ehrung.urkundeS3Key ?? `ehrungen/${ehrung.id}/${filename}`;
