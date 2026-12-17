@@ -5,7 +5,7 @@ import { memberNotDeleted } from "~/server/db/member-filters";
 import { contractsTable as contracts } from "~/server/db/schema/contracts";
 import { sollStellungenTable as postings } from "~/server/db/schema/fee-runs";
 import { membersTable } from "~/server/db/schema/members";
-import { amountStrToCents, buildFeeRunPreview } from "~/server/sepa/build-fee-run";
+import { amountStrToCents, buildFeeOutlookPreview } from "~/server/sepa/build-fee-run";
 
 const cents = (amount: string) => Number(amountStrToCents(amount));
 
@@ -90,6 +90,8 @@ export async function feeOutlook(
           pending = 0,
           returned = 0,
           planned = 0,
+          unresolvedCount = 0,
+          unresolvedAmount = 0,
           uncertainFees = 0,
           excluded = 0,
           conflicts = 0,
@@ -109,7 +111,7 @@ export async function feeOutlook(
         }
         if (year >= current) {
           try {
-            const preview = await buildFeeRunPreview(tx, {
+            const preview = await buildFeeOutlookPreview(tx, {
               billingYear: year,
               falligkeitsdatum: new Date(Date.UTC(year, 11, 31)),
             });
@@ -117,7 +119,11 @@ export async function feeOutlook(
             excluded = preview.excluded.filter(
               (e) => !lines.has(series.get(e.contractId) ?? e.contractId),
             ).length;
-            for (const item of [...preview.candidates, ...preview.invoices]) {
+            for (const item of [
+              ...preview.candidates,
+              ...preview.invoices,
+              ...preview.unresolved,
+            ]) {
               // Simulate the first collection once across both years without writing a run.
               let amount = cents(item.amount);
               if (item.includesAufnahmegebuhr) {
@@ -129,9 +135,14 @@ export async function feeOutlook(
                   amount -= cents(item.aufnahmegeb);
                 } else enrollment.add(item.contractId);
               }
-              if (item.zahlerMemberId !== item.memberId) otherPayer++;
+              if ("zahlerMemberId" in item) {
+                if (item.zahlerMemberId !== item.memberId) otherPayer++;
+                planned += amount;
+              } else {
+                unresolvedCount++;
+                unresolvedAmount += amount;
+              }
               add(item, amount);
-              planned += amount;
             }
           } catch (error) {
             if (!(error instanceof ORPCError && error.code === "CONFLICT")) throw error;
@@ -162,7 +173,9 @@ export async function feeOutlook(
           returned,
           planned,
           uncertainFees,
-          total: billed + planned,
+          unresolvedCount,
+          unresolvedAmount,
+          total: billed + planned + unresolvedAmount,
           excluded,
           conflicts,
           otherPayer,

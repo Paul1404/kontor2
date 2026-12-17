@@ -41,6 +41,17 @@ export type Release = {
  */
 export const RELEASES: Release[] = [
   {
+    version: "6.5.1",
+    date: "2026-12-17",
+    changes: [
+      {
+        category: "fix",
+        description:
+          "Ungeklärte Familienzuordnungen blockieren die Beitragsprognose nicht mehr. Die Übersicht zeigt den betroffenen Betrag und die Anzahl der Verträge separat.",
+      },
+    ],
+  },
+  {
     version: "6.5.0",
     date: "2026-12-17",
     changes: [

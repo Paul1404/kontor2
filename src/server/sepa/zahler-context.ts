@@ -9,7 +9,12 @@ import { relationshipsTable } from "~/server/db/schema/relationships";
 export async function loadZahlerContext(
   db: DBOrTx,
   memberIds: string[],
+  unresolved?: Set<string>,
 ): Promise<{ familieZahlerByMember: Map<string, string>; vertreterByMember: Map<string, string> }> {
+  function conflict(memberId: string, message: string) {
+    if (!unresolved) throw new ORPCError("CONFLICT", { message });
+    unresolved.add(memberId);
+  }
   const familieZahlerByMember = new Map<string, string>();
   const vertreterByMember = new Map<string, string>();
   if (!memberIds.length) return { familieZahlerByMember, vertreterByMember };
@@ -28,10 +33,13 @@ export async function loadZahlerContext(
       ),
     );
   for (const row of rows) {
-    if (!row.zahlerId)
-      throw new ORPCError("CONFLICT", {
-        message: "Die Familie hat noch keinen Zahler. Bitte zuerst die Familie vervollständigen.",
-      });
+    if (!row.zahlerId) {
+      conflict(
+        row.memberId,
+        "Die Familie hat noch keinen Zahler. Bitte zuerst die Familie vervollständigen.",
+      );
+      continue;
+    }
     familieZahlerByMember.set(row.memberId, row.zahlerId);
     if (row.guardianId) vertreterByMember.set(row.memberId, row.guardianId);
   }
@@ -48,9 +56,10 @@ export async function loadZahlerContext(
     );
   for (const row of legacy)
     if (!familieZahlerByMember.has(row.memberId))
-      throw new ORPCError("CONFLICT", {
-        message: "Familienzuordnung noch ungeklärt. Bitte die Familienübernahme prüfen.",
-      });
+      conflict(
+        row.memberId,
+        "Familienzuordnung noch ungeklärt. Bitte die Familienübernahme prüfen.",
+      );
   const overrides = await db
     .select({ memberId: contractsTable.memberId, payer: contractsTable.zahlerMemberId })
     .from(contractsTable)
@@ -61,8 +70,9 @@ export async function loadZahlerContext(
       old.payer !== old.memberId &&
       familieZahlerByMember.get(old.memberId) !== old.payer
     )
-      throw new ORPCError("CONFLICT", {
-        message: "Abweichender Vertragszahler muss zuerst in der Familienübernahme geklärt werden.",
-      });
+      conflict(
+        old.memberId,
+        "Abweichender Vertragszahler muss zuerst in der Familienübernahme geklärt werden.",
+      );
   return { familieZahlerByMember, vertreterByMember };
 }
