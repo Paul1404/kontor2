@@ -1,13 +1,13 @@
 import { ORPCError } from "@orpc/server";
 import { and, eq, inArray, isNull } from "drizzle-orm";
-import type { DB } from "~/server/db/client";
+import type { DBOrTx } from "~/server/db/client";
 import { contractsTable } from "~/server/db/schema/contracts";
 import { familienMitgliederTable, familienTable } from "~/server/db/schema/familien";
 import { relationshipsTable } from "~/server/db/schema/relationships";
 
 /** Families own both payer and guardian. Imported relationships are evidence only. */
 export async function loadZahlerContext(
-  db: DB,
+  db: DBOrTx,
   memberIds: string[],
 ): Promise<{ familieZahlerByMember: Map<string, string>; vertreterByMember: Map<string, string> }> {
   const familieZahlerByMember = new Map<string, string>();
