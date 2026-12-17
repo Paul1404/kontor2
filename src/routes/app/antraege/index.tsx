@@ -17,12 +17,7 @@ export const Route = createFileRoute("/app/antraege/")({
 });
 
 type StatusFilter =
-  | "alle"
-  | "neu"
-  | "dokument_hochgeladen"
-  | "in_bearbeitung"
-  | "genehmigt"
-  | "abgelehnt";
+  "alle" | "neu" | "dokument_hochgeladen" | "in_bearbeitung" | "genehmigt" | "abgelehnt";
 
 const STATUS_LABELS: Record<string, string> = {
   neu: "Eingegangen",

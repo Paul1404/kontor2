@@ -494,8 +494,7 @@ const LIST_LIMIT = 500;
 export const AUTO_FIX_CATEGORIES = ["name_reihenfolge_vertauscht"] as const;
 
 export type AutoFixResult =
-  | { patch: Record<string, string>; before: string; after: string }
-  | { error: string };
+  { patch: Record<string, string>; before: string; after: string } | { error: string };
 
 /**
  * Pure: the field patch for a deterministic fix, or an error when the fix does
