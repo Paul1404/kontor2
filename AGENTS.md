@@ -57,6 +57,11 @@ Docker image runs on Vertex through Fleet.
   details on the payer. A changed IBAN supersedes active mandates with status
   `Ersetzt` and creates the application's signed mandate; retain previous rows.
   Audit bank changes through `diff` so only masked IBANs enter the log.
+- Approval rechecks exact name and reliable birth date matches under lock.
+  Shared bank accounts or email addresses never establish identity. A family
+  transition needs the reviewed revision, settled current fees and unbilled
+  successors in the same series. Keep superseded future rows with an exclusive
+  end at their start and preserve all previous postings.
 - A "member" row can be a real member (`mitglnr` set) or a legacy payer/contact
   with only an `adrNr`. Code paths fall back from `mitglnr` to `adrNr`.
 - Money is summed in integer cents (`sumDecimal`) to avoid float drift. Keep it

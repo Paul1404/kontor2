@@ -14,12 +14,16 @@ export type ApplicationPersonCandidates = {
 
 export function ApplicationPersonLinks({
   people,
+  automatic = {},
+  unresolved = [],
   personLinks,
   disabled,
   onChange,
   renderApplicationLink,
 }: {
   people: ApplicationPersonCandidates[];
+  automatic?: Record<string, string>;
+  unresolved?: string[];
   personLinks: Record<string, string>;
   disabled: boolean;
   onChange: (key: string, memberId: string | null) => void;
@@ -28,23 +32,30 @@ export function ApplicationPersonLinks({
   return (
     <div className="flex flex-col gap-3">
       <p className="text-sm text-muted-foreground">
-        Prüfe jede Person einzeln. Verknüpfte Datensätze werden weiterverwendet. Ohne Verknüpfung
-        wird die jeweilige Person neu angelegt.
+        Bei eindeutigem Namen und Geburtsdatum verwendet Kontor2 den vorhandenen Datensatz.
       </p>
       {people.map((person) => (
         <div key={person.key} className="flex flex-col gap-2 rounded-lg border p-3">
           <p className="text-sm font-medium">
             {person.label}: {person.name}
           </p>
-          {person.candidates.length > 0 ? (
+          {person.candidates.length > 0 && !automatic[person.key] ? (
             <p className="flex items-center gap-2 text-xs font-medium text-amber-800 dark:text-amber-300">
               <AlertTriangle className="size-4" aria-hidden="true" />
               Mögliche Dubletten gefunden ({person.candidates.length})
             </p>
           ) : null}
           <p className="text-xs text-muted-foreground">
-            {personLinks[person.key] ? "Bestehenden Datensatz verwenden" : "Neu anlegen"}
-            {!person.candidates.length ? ". Keine möglichen Dubletten gefunden." : ""}
+            {automatic[person.key]
+              ? "Automatisch zugeordnet"
+              : personLinks[person.key]
+                ? "Bestehenden Datensatz verwenden"
+                : unresolved.includes(person.key)
+                  ? "Zuordnung prüfen"
+                  : "Neu anlegen"}
+            {!person.candidates.length && !automatic[person.key] && !unresolved.includes(person.key)
+              ? ". Keine möglichen Dubletten gefunden."
+              : ""}
           </p>
           {person.candidates.map((c) => {
             const selected = personLinks[person.key] === c.id && c.kind === "member";
@@ -72,15 +83,17 @@ export function ApplicationPersonLinks({
                     size="sm"
                     variant={selected ? "default" : "outline"}
                     className="ml-auto"
-                    disabled={usedElsewhere || disabled}
-                    aria-label={`${selected ? "Verknüpfung lösen" : "Verknüpfen"}: ${person.label}, ${person.name}, ${c.name}`}
+                    disabled={usedElsewhere || disabled || !!automatic[person.key]}
+                    aria-label={`${selected && automatic[person.key] ? "Zugeordnet" : selected ? "Verknüpfung lösen" : "Verknüpfen"}: ${person.label}, ${person.name}, ${c.name}`}
                     onClick={() => onChange(person.key, selected ? null : c.id)}
                   >
-                    {usedElsewhere
-                      ? "Bereits zugeordnet"
-                      : selected
-                        ? "Verknüpfung lösen"
-                        : "Verknüpfen"}
+                    {selected && automatic[person.key]
+                      ? "Zugeordnet"
+                      : usedElsewhere
+                        ? "Bereits zugeordnet"
+                        : selected
+                          ? "Verknüpfung lösen"
+                          : "Verknüpfen"}
                   </Button>
                 ) : (
                   renderApplicationLink(c.id)

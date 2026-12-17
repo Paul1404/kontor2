@@ -8,15 +8,19 @@ import { auditLogTable } from "~/server/db/schema/audit";
 import { users } from "~/server/db/schema/auth";
 import { contractsTable } from "~/server/db/schema/contracts";
 import { familienMitgliederTable, familienTable } from "~/server/db/schema/familien";
+import { sollStellungenTable } from "~/server/db/schema/fee-runs";
+import { feeTypesTable } from "~/server/db/schema/fee-types";
 import { membersTable } from "~/server/db/schema/members";
 import {
   membershipApplicationFilesTable,
   membershipApplicationsTable,
 } from "~/server/db/schema/membership-applications";
+import { organizationSettingsTable as org } from "~/server/db/schema/organization-settings";
 import { relationshipsTable } from "~/server/db/schema/relationships";
 import { sepaMandatesTable } from "~/server/db/schema/sepa";
 import type { AppContext } from "~/server/orpc/context";
 import { appRouter } from "~/server/orpc/router";
+import { buildFeeRunPreview } from "~/server/sepa/build-fee-run";
 import { selectMandate } from "~/server/sepa/select-mandate";
 
 // Only external file storage is mocked. Approval, audit, snapshots, contracts,
@@ -230,6 +234,175 @@ describe.skipIf(!onTestDb)("application links each person (integration)", () => 
     expect(approved?.mitgliedsnummer).toBe(
       [payer.memberNo, partner.memberNo, child.memberNo].join(", "),
     );
+  });
+
+  it("reuses exact family matches and replaces only unbilled successors on approval", async () => {
+    const partner = await member("Peter", "transition");
+    const child = await member("Klara", "transition");
+    await db()
+      .update(membersTable)
+      .set({ geburtsdatum: new Date("2018-05-06") })
+      .where(eq(membersTable.id, child.id));
+    const app = await application("transition");
+    const [previous] = await db().select().from(org).where(eq(org.id, 1));
+    const year = new Date().getUTCFullYear();
+    const effectiveFrom = `${year + 1}-01-01`;
+    const schedule = {
+      effectiveFrom,
+      feeTypes: { familie: 990201, erwachsener: 990200, kind_eltern_mitglied: 990207 },
+      staffel: {
+        familie: "100",
+        erwachsener: "60",
+        kind: "30",
+        kindElternMitglied: "15",
+        jugendlich: "45",
+        jugendlichElternMitglied: "30",
+        jungerErwachsener: "45",
+      },
+      altersgrenzen: { kindMax: 14, jugendlichMax: 18, jungerErwachsenerMax: 27 },
+    };
+    try {
+      await db()
+        .insert(org)
+        .values({
+          id: 1,
+          vereinsname: "Test",
+          glaeubigerId: "TEST",
+          vereinsIban: iban,
+          vereinsIbanLast4: "3000",
+          vereinsBic: "COBADEFFXXX",
+          applicationFeeSchedule: schedule,
+        })
+        .onConflictDoUpdate({ target: org.id, set: { applicationFeeSchedule: schedule } });
+      await db()
+        .insert(feeTypesTable)
+        .values({ art: 990201, bezeichnung: "Familie", betrag1: "100" });
+      for (const row of [partner, child]) {
+        const seriesId = randomUUID();
+        const [old] = await db()
+          .insert(contractsTable)
+          .values({
+            memberId: row.id,
+            adrNr: row.adrNr,
+            vertragNr: "1",
+            art: 1,
+            seriesId,
+            vertragBegin: new Date(`${year}-01-01`),
+            vertragEnde: new Date(effectiveFrom),
+          })
+          .returning();
+        await db()
+          .insert(contractsTable)
+          .values({
+            memberId: row.id,
+            adrNr: row.adrNr,
+            vertragNr: "2",
+            art: row === partner ? 990200 : 990207,
+            seriesId,
+            vertragBegin: new Date(effectiveFrom),
+          });
+        await db()
+          .insert(sollStellungenTable)
+          .values({
+            memberId: row.id,
+            contractId: old!.id,
+            billingYear: year,
+            falligkeitsdatum: `${year}-01-01`,
+            amount: "12",
+            openAmount: "0",
+            status: "eingezogen",
+          });
+      }
+      const preview = await call(
+        appRouter.applications.duplicateCandidates,
+        { applicationId: app.id },
+        { context: context() },
+      );
+      expect(preview.links.map((l) => l.memberId)).toEqual([partner.id, child.id]);
+      expect(preview.transition?.count).toBe(2);
+      await expect(approve(app.id, [])).rejects.toThrow("Beitragswechsel");
+      const result = await call(
+        appRouter.applications.approve,
+        { id: app.id, transitionRevision: preview.transition!.revision },
+        { context: context() },
+      );
+      const rows = await db()
+        .select()
+        .from(contractsTable)
+        .where(inArray(contractsTable.memberId, [result.memberId, partner.id, child.id]));
+      const memberIds = [result.memberId, partner.id, child.id];
+      const current = await buildFeeRunPreview(db(), {
+        billingYear: year,
+        falligkeitsdatum: new Date(Date.UTC(year, 11, 30)),
+        memberIds,
+      });
+      expect(current.candidates).toHaveLength(0);
+      expect(current.invoices).toHaveLength(0);
+      const next = await buildFeeRunPreview(db(), {
+        billingYear: year + 1,
+        falligkeitsdatum: new Date(Date.UTC(year + 1, 1, 1)),
+        memberIds,
+      });
+      expect(next.invoices).toHaveLength(0);
+      expect(next.candidates).toMatchObject([
+        { memberId: result.memberId, art: 990201, zahlerMemberId: result.memberId },
+      ]);
+      expect(Number(next.candidates[0]?.amount)).toBe(100);
+      expect(rows).toHaveLength(5);
+      expect(rows.filter((r) => !r.vertragEnde)).toMatchObject([
+        { memberId: result.memberId, art: 990201, vertragBegin: new Date(effectiveFrom) },
+      ]);
+      expect(
+        await db().select().from(membersTable).where(eq(membersTable.nachname, app.nachname)),
+      ).toHaveLength(3);
+    } finally {
+      if (previous)
+        await db()
+          .update(org)
+          .set({ applicationFeeSchedule: previous.applicationFeeSchedule })
+          .where(eq(org.id, 1));
+      else await db().delete(org).where(eq(org.id, 1));
+      await db().delete(feeTypesTable).where(eq(feeTypesTable.art, 990201));
+    }
+  });
+
+  it("resolves an untagged unique annual fee on a single application without manual input", async () => {
+    const app = await application("single");
+    await db()
+      .update(membershipApplicationsTable)
+      .set({
+        antragstyp: "einzel",
+        mitgliedschaftTyp: "erwachsener",
+        jahresbeitrag: "54.17",
+        partnerVorname: null,
+        partnerNachname: null,
+        kinder: [],
+      })
+      .where(eq(membershipApplicationsTable.id, app.id));
+    await db()
+      .insert(feeTypesTable)
+      .values({ art: 990100, bezeichnung: "Erwachsene", betrag1: "54.17" });
+    try {
+      const result = await approve(app.id, []);
+      const rows = await db()
+        .select()
+        .from(contractsTable)
+        .where(eq(contractsTable.memberId, result.memberId));
+      expect(rows).toMatchObject([{ art: 990100, betrag: "54.17000000" }]);
+      await expect(approve(app.id, [])).rejects.toThrow("bereits genehmigt");
+    } finally {
+      await db().delete(feeTypesTable).where(eq(feeTypesTable.art, 990100));
+    }
+  });
+
+  it("blocks ambiguous identities before creating any family records", async () => {
+    await member("Peter", "ambiguous");
+    await member("Peter", "ambiguous");
+    const app = await application("ambiguous");
+    await expect(approve(app.id, [])).rejects.toThrow("nicht eindeutig");
+    expect(
+      await db().select().from(membersTable).where(eq(membersTable.nachname, app.nachname)),
+    ).toHaveLength(2);
   });
 
   it("links a partner even when the applicant and child are new", async () => {

@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -68,6 +68,12 @@ import {
   parseISODate,
   realAge,
 } from "~/server/domain/application/antragstyp";
+import {
+  approvalTariff,
+  endIndividualSuccessors,
+  familyTransition,
+  matchPeople,
+} from "~/server/domain/application/approval";
 import { antragsRolleFor } from "~/server/domain/application/fees";
 import { divergentKontoinhaber } from "~/server/domain/application/payer";
 import { resolveApplicationFee } from "~/server/domain/application/resolve-fee";
@@ -484,7 +490,7 @@ function validatePersonLinks(app: MembershipApplication, links: ApplicationPerso
 /** Validate the Vorstand's contract choice against the current Beitragsarten
  * and turn the optional German decimal input into a database-safe value. */
 async function resolveApprovalContract(
-  db: DB,
+  db: DBOrTx,
   opts: {
     art: number | null;
     betrag: string | null;
@@ -1059,87 +1065,18 @@ function applicationMemberNames(app: MembershipApplication, ibanPlain: string | 
   return names;
 }
 
-/**
- * Approve an application by linking it to an EXISTING member instead of creating
- * a new one (the dedup gate's "verknüpfen" choice). Enriches only missing or
- * placeholder fields on the primary (never overwrites good data), adds a
- * contract/mandate only when the member has none, adds the Abteilungen, then
- * builds the same secondary members (guardian / partner / children / Familie) as
- * the create path. Works for einzel, kind and familie; for a minor the bank
- * details stay on the guardian, not the linked child.
- */
-async function approveByLinking(
-  db: DB,
-  opts: {
-    app: MembershipApplication;
-    personLinks: ApplicationPersonLink[];
-    memberId: string;
-    contract: OnboardContractValues | null;
-    actorId: string;
-    actorEmail: string;
-    requestId: string | null;
-  },
-): Promise<{ primaryId: string; refs: string[] }> {
-  const { app } = opts;
-  const ibanPlain = app.iban?.trim() ? app.iban.trim() : null;
-  const today = new Date().toISOString().slice(0, 10);
-
-  return db.transaction(async (tx) => {
-    const [locked] = await tx
-      .select({
-        status: membershipApplicationsTable.status,
-        memberId: membershipApplicationsTable.memberId,
-      })
-      .from(membershipApplicationsTable)
-      .where(eq(membershipApplicationsTable.id, app.id))
-      .limit(1)
-      .for("update");
-    if (!locked || locked.status === "genehmigt" || locked.memberId) {
-      throw new ORPCError("CONFLICT", { message: "Antrag ist bereits genehmigt." });
-    }
-
-    const member = await linkApplicationPerson(tx, opts);
-    const ref = member.ref;
-    // Build the secondary members (guardian / partner / children / Familie)
-    // around the linked primary, exactly as the create path does.
-    const secondaryRefs = await createApplicationSecondaries(tx, {
-      app,
-      personLinks: opts.personLinks,
-      primary: { id: member.id, adrNr: member.adrNr },
-      ibanPlain,
-      fallbackEintritt: today,
-      actorId: opts.actorId,
-      actorEmail: opts.actorEmail,
-      requestId: opts.requestId,
-    });
-    const allRefs = [ref, ...secondaryRefs];
-
-    await tx
-      .update(membershipApplicationsTable)
-      .set({
-        status: "genehmigt",
-        memberId: member.id,
-        mitgliedsnummer: allRefs.join(", "),
-        updatedAt: new Date(),
-      })
-      .where(eq(membershipApplicationsTable.id, app.id));
-
-    await appendAudit(tx, {
-      entityType: "membership_application",
-      entityId: app.id,
-      action: "update",
-      source: "ui",
-      actorId: opts.actorId,
-      actorEmail: opts.actorEmail,
-      changes: {
-        status: { before: app.status, after: "genehmigt" },
-        memberId: { before: null, after: member.id },
-      },
-      requestId: opts.requestId,
-    });
-
-    return { primaryId: member.id, refs: allRefs };
-  });
+function transitionRevision(plan: Awaited<ReturnType<typeof familyTransition>>) {
+  if (!plan) return null;
+  return createHash("sha256")
+    .update(
+      JSON.stringify([
+        plan.start,
+        plan.art,
+        plan.amount,
+        plan.successors.map((row) => [row.id, row.updatedAt]),
+      ]),
+    )
+    .digest("hex");
 }
 
 /**
@@ -1355,7 +1292,23 @@ export const applicationsRouter = {
           candidates: await findDuplicateCandidates(context.db, person, { applicationId: app.id }),
         })),
       );
-      return { candidates: people[0]?.candidates ?? [], people };
+      const { links, unresolved } = await matchPeople(context.db, applicationPeople(app));
+      const transition = await familyTransition(context.db, app, links);
+      return {
+        candidates: people[0]?.candidates ?? [],
+        people,
+        links,
+        unresolved,
+        art: transition?.art ?? (await approvalTariff(context.db, app)),
+        transition: transition
+          ? {
+              date: transition.start.toISOString().slice(0, 10),
+              amount: transition.amount,
+              count: transition.successors.length,
+              revision: transitionRevision(transition),
+            }
+          : null,
+      };
     }),
 
   /** Public status lookup by an application-scoped bearer token. */
@@ -2614,6 +2567,7 @@ export const applicationsRouter = {
         id: v.pipe(v.string(), v.uuid()),
         art: v.optional(v.nullable(v.pipe(v.number(), v.integer())), null),
         betrag: v.optional(v.nullable(v.string()), null),
+        transitionRevision: v.optional(v.nullable(v.string()), null),
         /** Dedup gate: link to this existing member instead of creating a new one. */
         linkToMemberId: v.optional(v.nullable(v.pipe(v.string(), v.uuid())), null),
         personLinks: v.optional(
@@ -2637,23 +2591,6 @@ export const applicationsRouter = {
       if (app.status === "genehmigt" || app.memberId) {
         throw new ORPCError("CONFLICT", { message: "Antrag ist bereits genehmigt." });
       }
-      const [signedFile] = await context.db
-        .select({ id: membershipApplicationFilesTable.id })
-        .from(membershipApplicationFilesTable)
-        .where(
-          and(
-            eq(membershipApplicationFilesTable.applicationId, app.id),
-            eq(membershipApplicationFilesTable.kind, "signed_scan"),
-          ),
-        )
-        .limit(1);
-      if (!signedFile) {
-        throw new ORPCError("PRECONDITION_FAILED", {
-          message:
-            "Der Antrag kann erst genehmigt werden, wenn das unterschriebene Dokument vorliegt.",
-        });
-      }
-
       const personLinks = [...input.personLinks];
       const primaryLink = personLinks.find((item) => item.personKey === "primary");
       if (input.linkToMemberId && primaryLink && primaryLink.memberId !== input.linkToMemberId) {
@@ -2664,7 +2601,6 @@ export const applicationsRouter = {
       if (input.linkToMemberId && !primaryLink)
         personLinks.push({ personKey: "primary", memberId: input.linkToMemberId });
       validatePersonLinks(app, personLinks);
-      const primaryMemberId = personLinks.find((item) => item.personKey === "primary")?.memberId;
 
       const actorId = context.session!.user.id;
       const actorEmail = context.session!.user.email;
@@ -2713,27 +2649,6 @@ export const applicationsRouter = {
         if (selfPayerAbwKontoInh) primaryPatch.abwKontoInh = selfPayerAbwKontoInh;
       }
 
-      const contract = await resolveApprovalContract(context.db, {
-        art: input.art,
-        betrag: input.betrag,
-        quotedArt: app.vorgeschlageneArt,
-        quotedBetrag: app.jahresbeitrag,
-        abwKontoInh: selfPayerAbwKontoInh,
-        // Direct debit whenever a bank account was given. True for a minor's
-        // contract too: the debit runs against the guardian's mandate
-        // (resolved via the Vertreter link in the fee run).
-        isDirectDebit: ibanPlain != null,
-      });
-      if (
-        contract &&
-        app.jahresbeitrag != null &&
-        Number(contract.betrag) === Number(app.jahresbeitrag)
-      ) {
-        contract.applicationFeeRole = antragsRolleFor(
-          app.mitgliedschaftTyp,
-          app.elternteilMitglied,
-        );
-      }
       const sepa = ibanPlain
         ? {
             mandatsNr: app.mandatsreferenz,
@@ -2742,35 +2657,103 @@ export const applicationsRouter = {
           }
         : null;
 
-      const result = primaryMemberId
-        ? await withUniqueRetry(() =>
-            approveByLinking(context.db, {
-              app,
-              memberId: primaryMemberId,
-              personLinks,
-              contract,
-              actorId,
-              actorEmail,
-              requestId: context.requestId ?? null,
-            }),
+      const result = await withUniqueRetry(() =>
+        context.db.transaction(async (tx) => {
+          await tx.execute(
+            sql`select pg_advisory_xact_lock(hashtext('membership-application-approval'))`,
+          );
+          const [locked] = await tx.select().from(t).where(eq(t.id, app.id)).for("update");
+          if (!locked || locked.status === "genehmigt" || locked.memberId)
+            throw new ORPCError("CONFLICT", { message: "Antrag ist bereits genehmigt." });
+          if (
+            locked.status === "abgelehnt" ||
+            locked.archivedAt ||
+            locked.updatedAt.getTime() !== app.updatedAt.getTime()
           )
-        : await withUniqueRetry(() =>
-            context.db.transaction(async (tx) => {
-              // Lock the application row and re-check inside the transaction. The
-              // status check above runs outside any lock, so two concurrent approve
-              // calls could both pass it and each create a full set of members. The
-              // FOR UPDATE lock serializes them; the second sees genehmigt/memberId
-              // and aborts (rolling back its just-created members).
-              const [locked] = await tx
-                .select({ status: t.status, memberId: t.memberId })
-                .from(t)
-                .where(eq(t.id, app.id))
-                .limit(1)
-                .for("update");
-              if (!locked || locked.status === "genehmigt" || locked.memberId) {
-                throw new ORPCError("CONFLICT", { message: "Antrag ist bereits genehmigt." });
-              }
-              const primary = await onboardMember(tx, {
+            throw new ORPCError("CONFLICT", {
+              message: "Antrag wurde geändert oder geschlossen. Bitte neu laden.",
+            });
+          const [signedFile] = await tx
+            .select({ id: membershipApplicationFilesTable.id })
+            .from(membershipApplicationFilesTable)
+            .where(
+              and(
+                eq(membershipApplicationFilesTable.applicationId, app.id),
+                eq(membershipApplicationFilesTable.kind, "signed_scan"),
+              ),
+            )
+            .limit(1)
+            .for("share");
+          if (!signedFile) {
+            throw new ORPCError("PRECONDITION_FAILED", {
+              message:
+                "Der Antrag kann erst genehmigt werden, wenn das unterschriebene Dokument vorliegt.",
+            });
+          }
+
+          const { links, unresolved } = await matchPeople(
+            tx,
+            applicationPeople(app),
+            personLinks,
+            true,
+          );
+          if (unresolved.length)
+            throw new ORPCError("CONFLICT", {
+              message: "Personenzuordnung nicht eindeutig. Bitte die markierten Datensätze prüfen.",
+            });
+          validatePersonLinks(app, links);
+          const primaryMemberId = links.find((item) => item.personKey === "primary")?.memberId;
+          const transition = await familyTransition(tx, app, links, true);
+          if (transitionRevision(transition) !== input.transitionRevision)
+            throw new ORPCError("CONFLICT", {
+              message: "Beitragswechsel bitte neu laden und prüfen.",
+            });
+          const defaultArt = await approvalTariff(tx, app);
+          if (
+            !transition &&
+            input.art == null &&
+            defaultArt == null &&
+            Number(app.jahresbeitrag) > 0
+          )
+            throw new ORPCError("CONFLICT", {
+              message: "Bitte die Beitragsart für den vereinbarten Beitrag auswählen.",
+            });
+          const contract = await resolveApprovalContract(tx, {
+            art: transition?.art ?? input.art ?? defaultArt,
+            betrag: transition?.amount ?? input.betrag,
+            quotedArt: defaultArt,
+            quotedBetrag: app.jahresbeitrag,
+            abwKontoInh: selfPayerAbwKontoInh,
+            // Direct debit whenever a bank account was given. True for a minor's
+            // contract too: the debit runs against the guardian's mandate
+            // (resolved via the Vertreter link in the fee run).
+            isDirectDebit: ibanPlain != null,
+          });
+          if (
+            contract &&
+            app.jahresbeitrag != null &&
+            Number(contract.betrag) === Number(app.jahresbeitrag)
+          ) {
+            contract.applicationFeeRole = antragsRolleFor(
+              app.mitgliedschaftTyp,
+              app.elternteilMitglied,
+            );
+          }
+
+          if (transition && contract) {
+            contract.vertragBegin = transition.start;
+            await endIndividualSuccessors(tx, transition, { id: actorId, email: actorEmail });
+          }
+          const primary = primaryMemberId
+            ? await linkApplicationPerson(tx, {
+                app,
+                memberId: primaryMemberId,
+                contract,
+                actorId,
+                actorEmail,
+                requestId: context.requestId ?? null,
+              })
+            : await onboardMember(tx, {
                 patch: primaryPatch,
                 isKontakt: false,
                 status: "aktiv",
@@ -2783,47 +2766,48 @@ export const applicationsRouter = {
                 actorEmail,
                 requestId: context.requestId ?? null,
               });
-              const refs = [
-                primary.ref,
-                ...(await createApplicationSecondaries(tx, {
-                  app,
-                  personLinks,
-                  primary: { id: primary.id, adrNr: primary.adrNr },
-                  ibanPlain,
-                  fallbackEintritt,
-                  actorId,
-                  actorEmail,
-                  requestId: context.requestId ?? null,
-                })),
-              ];
+          const refs = [
+            primary.ref,
+            ...(await createApplicationSecondaries(tx, {
+              app,
+              personLinks: links,
+              primary: { id: primary.id, adrNr: primary.adrNr },
+              ibanPlain,
+              fallbackEintritt,
+              actorId,
+              actorEmail,
+              requestId: context.requestId ?? null,
+            })),
+          ];
 
-              await tx
-                .update(t)
-                .set({
-                  status: "genehmigt",
-                  memberId: primary.id,
-                  mitgliedsnummer: refs.join(", "),
-                  updatedAt: new Date(),
-                })
-                .where(eq(t.id, app.id));
+          await tx
+            .update(t)
+            .set({
+              status: "genehmigt",
+              memberId: primary.id,
+              mitgliedsnummer: refs.join(", "),
+              updatedAt: new Date(),
+            })
+            .where(eq(t.id, app.id));
 
-              await appendAudit(tx, {
-                entityType: "membership_application",
-                entityId: app.id,
-                action: "update",
-                source: "ui",
-                actorId,
-                actorEmail,
-                changes: {
-                  status: { before: app.status, after: "genehmigt" },
-                  mitgliedsnummer: { before: null, after: refs.join(", ") },
-                },
-                requestId: context.requestId ?? null,
-              });
+          await appendAudit(tx, {
+            entityType: "membership_application",
+            entityId: app.id,
+            action: "update",
+            source: "ui",
+            actorId,
+            actorEmail,
+            changes: {
+              status: { before: app.status, after: "genehmigt" },
+              mitgliedsnummer: { before: null, after: refs.join(", ") },
+              memberId: { before: null, after: primary.id },
+            },
+            requestId: context.requestId ?? null,
+          });
 
-              return { primaryId: primary.id, refs };
-            }),
-          );
+          return { primaryId: primary.id, refs, beitrag: contract?.betrag ?? app.jahresbeitrag };
+        }),
+      );
 
       await invalidateMemberCaches(context.tenant.key);
 
@@ -2863,7 +2847,7 @@ export const applicationsRouter = {
         eintritt: approvedAt,
         ort: app.ort,
         email: app.email,
-        beitrag: contract?.betrag ?? app.jahresbeitrag,
+        beitrag: result.beitrag,
         antragsnummer: app.antragsnummer,
         actorEmail,
         requestId: context.requestId ?? null,
