@@ -41,6 +41,17 @@ export type Release = {
  */
 export const RELEASES: Release[] = [
   {
+    version: "6.4.0",
+    date: "2026-12-17",
+    changes: [
+      {
+        category: "feature",
+        description:
+          "Der Vorstand sieht in der Übersicht die erwarteten Beiträge für dieses und nächstes Jahr, die Veränderung je Beitragsart und den Zahlungsstand.",
+      },
+    ],
+  },
+  {
     version: "6.3.0",
     date: "2026-12-17",
     changes: [

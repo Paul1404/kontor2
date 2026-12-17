@@ -10,6 +10,7 @@ import {
   HorizontalBars,
   PALETTE,
 } from "~/components/charts";
+import { FeeOutlook } from "~/components/FeeOutlook";
 import { PageHeader } from "~/components/layout/PageHeader";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
 import { QueryError } from "~/components/ui/query-error";
@@ -34,6 +35,7 @@ function DashboardPage() {
     queryKey: ["dashboard.stats"],
     queryFn: () => orpc.dashboard.stats(),
   });
+  const me = useQuery({ queryKey: ["me"], queryFn: () => orpc.auth.me() });
   const insights = useQuery({
     queryKey: ["dashboard.insights"],
     queryFn: () => orpc.dashboard.insights(),
@@ -93,6 +95,7 @@ function DashboardPage() {
         ))}
       </div>
 
+      {(me.data?.role === "vorstand" || me.data?.role === "admin") && <FeeOutlook />}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <Card>
           <CardHeader>
@@ -242,45 +245,6 @@ function DashboardPage() {
                     },
                   ]}
                 />
-              </CardContent>
-            </Card>
-
-            <Card>
-              <CardHeader>
-                <CardTitle>Beitragsvolumen</CardTitle>
-                <CardDescription>Soll und Bezahlt je Beitragsjahr.</CardDescription>
-              </CardHeader>
-              <CardContent className="flex flex-col gap-3">
-                {insights.data.revenueByYear.length === 0 ? (
-                  <p className="py-6 text-center text-sm text-muted-foreground">
-                    Noch keine Beitragsläufe erfasst.
-                  </p>
-                ) : (
-                  <>
-                    <ChartLegend
-                      items={[
-                        { label: "Soll", color: PALETTE.indigo },
-                        { label: "Bezahlt", color: PALETTE.emerald },
-                      ]}
-                    />
-                    <GroupedBarChart
-                      categories={insights.data.revenueByYear.map((r) => String(r.year))}
-                      valueFormat={(n) => formatCurrency(n)}
-                      series={[
-                        {
-                          name: "Soll",
-                          color: PALETTE.indigo,
-                          values: insights.data.revenueByYear.map((r) => r.soll),
-                        },
-                        {
-                          name: "Bezahlt",
-                          color: PALETTE.emerald,
-                          values: insights.data.revenueByYear.map((r) => r.bezahlt),
-                        },
-                      ]}
-                    />
-                  </>
-                )}
               </CardContent>
             </Card>
 

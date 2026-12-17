@@ -383,3 +383,10 @@ Einreichung verwenden dieselbe Auswahl; gespeicherte Anträge behalten ihren
 Betrag. Der Server prüft den vom Formular bestätigten Betrag erneut. Reguläre neue
 Antragsaufnahmen vor dem Wechsel erhalten über denselben Vertragswechsel
 den geplanten Nachfolger. Beide Anlagewege bleiben in einer Transaktion.
+
+## Beitragsprognose
+
+`dashboard.feeOutlook` nutzt für Vorstand und Admin die schreibgeschützte
+Beitragsvorschau im selben Datenbankstand wie die Sollstellungen. Vergleiche
+folgen der Vertragsserie, nicht dem Zahler. Bei `eingezogen` enthält
+`paidAmount` bereits den Einzugsbetrag. Diese Beträge separat ausweisen.

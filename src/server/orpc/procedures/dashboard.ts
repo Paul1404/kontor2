@@ -10,7 +10,8 @@ import {
 } from "~/server/db/member-filters";
 import { abteilungenTable, memberAbteilungenTable } from "~/server/db/schema/abteilungen";
 import { membersTable } from "~/server/db/schema/members";
-import { authedProc } from "~/server/orpc/base";
+import { feeOutlook } from "~/server/domain/fee-outlook";
+import { authedProc, vorstandProc } from "~/server/orpc/base";
 import { CACHE_NS, cached } from "~/server/search/cache";
 
 function startOfMonth(): Date {
@@ -40,6 +41,7 @@ const effectiveGender = sql`case
 end`;
 
 export const dashboardRouter = {
+  feeOutlook: vorstandProc.input(v.void()).handler(({ context }) => feeOutlook(context.db)),
   stats: authedProc.input(v.void()).handler(async ({ context }) =>
     // Read-through cached: the KPIs are global (no per-user data) and run ~9
     // aggregations per call. Busted on every member/Abteilung mutation, with
