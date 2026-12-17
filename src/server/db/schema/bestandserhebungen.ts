@@ -30,14 +30,7 @@ export const bestandserhebungenTable = pgTable(
 );
 
 export type BestandserhebungAgeBucket =
-  | "0-6"
-  | "7-14"
-  | "15-18"
-  | "19-26"
-  | "27-40"
-  | "41-60"
-  | "61+"
-  | "unbekannt";
+  "0-6" | "7-14" | "15-18" | "19-26" | "27-40" | "41-60" | "61+" | "unbekannt";
 
 export type BestandserhebungGender = "m" | "w" | "d" | "unbekannt";
 
