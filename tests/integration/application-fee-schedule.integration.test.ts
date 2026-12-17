@@ -5,13 +5,24 @@ import { applicationFeeSettings } from "~/lib/application-fee-schedule";
 import { db } from "~/server/db/client";
 import { users } from "~/server/db/schema/auth";
 import { contractsTable } from "~/server/db/schema/contracts";
+import { feeRunsTable } from "~/server/db/schema/fee-runs";
 import { feeTypesTable } from "~/server/db/schema/fee-types";
 import { membersTable } from "~/server/db/schema/members";
+import {
+  membershipApplicationFilesTable,
+  membershipApplicationsTable,
+} from "~/server/db/schema/membership-applications";
 import { organizationSettingsTable as orgTable } from "~/server/db/schema/organization-settings";
 import { resolveApplicationFee } from "~/server/domain/application/resolve-fee";
 import { onboardMember } from "~/server/domain/member/onboard";
 import type { AppContext } from "~/server/orpc/context";
 import { appRouter } from "~/server/orpc/router";
+
+vi.mock("~/server/s3/client", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("~/server/s3/client")>()),
+  getObject: vi.fn(async () => Buffer.from("test document")),
+  putObject: vi.fn(async () => undefined),
+}));
 
 const old = {
   familie: "96",
@@ -125,6 +136,101 @@ describe.skipIf(!process.env.DATABASE_URL?.includes("svuwv_test"))(
         (await call(appRouter.applications.publicSettings, undefined, { context: ctx() }))
           .beitragsstaffel?.erwachsener,
       ).toBe("60");
+    });
+    it("quotes and creates only next year's contract after a submitted regular collection", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2026-12-17T12:00:00Z"));
+      const [run] = await db()
+        .insert(feeRunsTable)
+        .values({
+          billingYear: 2026,
+          kind: "recollection",
+          status: "submitted",
+          itemCount: 1,
+          falligkeitsdatum: "2026-06-29",
+        })
+        .returning();
+      const quote = () =>
+        call(
+          appRouter.applications.calculateFee,
+          { geburtsdatum: "1990-06-01", antragstyp: "einzel" },
+          { context: ctx() },
+        );
+      const [app] = await db()
+        .insert(membershipApplicationsTable)
+        .values({
+          antragsnummer: "test-admission-cutoff",
+          vorname: "Demo",
+          nachname: "Cutoff",
+          geburtsdatum: new Date("1990-06-01"),
+          antragstyp: "einzel",
+          mitgliedschaftTyp: "erwachsener",
+          status: "dokument_hochgeladen",
+          jahresbeitrag: "54",
+          vorgeschlageneArt: 940202,
+        })
+        .returning();
+      try {
+        expect((await quote()).jahresbeitrag).toBe("54");
+        await db()
+          .update(feeRunsTable)
+          .set({ kind: "regular", status: "cancelled" })
+          .where(eq(feeRunsTable.id, run!.id));
+        expect((await quote()).beitragsbeginn).toBeNull();
+        await db()
+          .update(feeRunsTable)
+          .set({ status: "submitted" })
+          .where(eq(feeRunsTable.id, run!.id));
+        expect(await quote()).toMatchObject({
+          jahresbeitrag: "60.00",
+          art: 940200,
+          beitragsbeginn: "2027-01-01",
+        });
+        const context = {
+          ...ctx(),
+          session: {
+            user: { id: "schedule-actor", email: "schedule-actor@example.test", role: "admin" },
+            session: { id: "schedule-session", userId: "schedule-actor" },
+          },
+        } as AppContext;
+        await db().insert(membershipApplicationFilesTable).values({
+          applicationId: app!.id,
+          kind: "signed_scan",
+          s3Key: "test/cutoff.pdf",
+          filename: "signed.pdf",
+          mimeType: "application/pdf",
+          sizeBytes: 1,
+        });
+        const preview = await call(
+          appRouter.applications.duplicateCandidates,
+          { applicationId: app!.id },
+          { context },
+        );
+        expect(preview.upcoming?.art).toBe(940200);
+        const result = await call(
+          appRouter.applications.approve,
+          { id: app!.id, art: preview.art },
+          { context },
+        );
+        const rows = await db()
+          .select()
+          .from(contractsTable)
+          .where(eq(contractsTable.memberId, result.memberId));
+        expect(rows).toMatchObject([
+          { art: 940200, betrag: "60.00000000", vertragBegin: new Date("2027-01-01") },
+        ]);
+        const [person] = await db()
+          .select()
+          .from(membersTable)
+          .where(eq(membersTable.id, result.memberId));
+        expect(person?.eintritt?.toISOString().slice(0, 10)).toBe("2026-12-17");
+      } finally {
+        await db().delete(feeRunsTable).where(eq(feeRunsTable.id, run!.id));
+        await db()
+          .delete(membershipApplicationsTable)
+          .where(eq(membershipApplicationsTable.id, app!.id));
+        await db().delete(membersTable).where(eq(membersTable.nachname, "Cutoff"));
+      }
     });
     it("scheduled fallback does not accidentally use an old tagged tariff", async () => {
       const [org] = await db().select().from(orgTable).limit(1);

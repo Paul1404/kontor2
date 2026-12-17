@@ -158,7 +158,9 @@ function AntragDetailPage() {
   const personLinks = selection?.id === id ? { ...selection.links, ...automatic } : automatic;
   const linkTo = personLinks.primary;
   const transition = dupes.data?.transition;
-  const selectedArt = transition ? (dupes.data?.art ?? "") : art || dupes.data?.art || "";
+  const upcoming = dupes.data?.upcoming;
+  const selectedArt =
+    transition || upcoming?.art != null ? (dupes.data?.art ?? "") : art || dupes.data?.art || "";
   const [declineReason, setDeclineReason] = useState("");
   const [msg, setMsg] = useState<string | null>(null);
   const selectedFeeType =
@@ -739,7 +741,7 @@ function AntragDetailPage() {
                   <span>Beitragsart</span>
                   <select
                     value={selectedArt}
-                    disabled={!!transition}
+                    disabled={!!transition || upcoming?.art != null}
                     onChange={(e) => setArt(e.target.value === "" ? "" : Number(e.target.value))}
                     className="h-10 rounded-md border border-input bg-background px-3 text-sm"
                   >
@@ -761,12 +763,22 @@ function AntragDetailPage() {
                       formatDecimalInput(selectedFeeType?.betrag1 ?? a.jahresbeitrag) ||
                       "z. B. 54,00"
                     }
-                    disabled={!!transition}
-                    value={transition ? formatDecimalInput(transition.amount) : betrag}
+                    disabled={!!transition || !!upcoming}
+                    value={
+                      transition || upcoming
+                        ? formatDecimalInput(transition?.amount ?? upcoming?.amount)
+                        : betrag
+                    }
                     onChange={(e) => setBetrag(e.target.value)}
                   />
                 </Label>
               </div>
+              {upcoming && (
+                <p className="text-sm font-medium">
+                  Erster Jahresbeitrag ab {formatDate(upcoming.start)}:{" "}
+                  {formatCurrency(upcoming.amount)}. Für das laufende Jahr fällt kein Beitrag an.
+                </p>
+              )}
               {transition && (
                 <p className="text-sm font-medium">
                   Ab {formatDate(transition.date)} gilt ein Familienbeitrag von{" "}

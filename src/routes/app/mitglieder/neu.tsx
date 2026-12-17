@@ -15,6 +15,7 @@ import { Label } from "~/components/ui/label";
 import { Switch } from "~/components/ui/switch";
 import { toast } from "~/components/ui/toaster";
 import { cn } from "~/lib/cn";
+import { formatDate, formatDecimalInput } from "~/lib/format";
 import { orpc } from "~/lib/orpc";
 
 export const Route = createFileRoute("/app/mitglieder/neu")({
@@ -48,6 +49,17 @@ function NewMemberPage() {
     queryFn: () => orpc.feeTypes.list(),
   });
 
+  const terms = useQuery({
+    queryKey: ["members.admissionTerms"],
+    queryFn: () => orpc.members.admissionTerms(),
+    enabled: beitragOn,
+  });
+  const upcoming =
+    terms.data &&
+    (!stamm.eintritt ||
+      Number(stamm.eintritt.slice(0, 4)) === Number(terms.data.start.slice(0, 4)) - 1)
+      ? terms.data
+      : null;
   const mut = useMutation({
     mutationFn: () => {
       const eintritt = stamm.eintritt.trim() || null;
@@ -231,19 +243,41 @@ function NewMemberPage() {
               {beitragOn ? (
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                   <div className="flex flex-col gap-1.5">
+                    {upcoming && (
+                      <p className="text-sm">Beitragsbeginn am {formatDate(upcoming.start)}</p>
+                    )}
                     <Label htmlFor="onboard-art">Beitragsart</Label>
                     <select
                       id="onboard-art"
                       value={art}
-                      onChange={(e) => setArt(e.target.value === "" ? "" : Number(e.target.value))}
+                      onChange={(e) => {
+                        const next = e.target.value === "" ? "" : Number(e.target.value);
+                        setArt(next);
+                        setBetrag(
+                          formatDecimalInput(feeTypes.data?.find((f) => f.art === next)?.betrag1),
+                        );
+                      }}
                       className="h-10 rounded-md border border-input bg-background px-3 text-sm"
                     >
                       <option value="">Bitte wählen</option>
-                      {feeTypes.data?.map((f) => (
-                        <option key={f.art} value={f.art}>
-                          {f.bezeichnung ?? `Art ${f.art}`}
-                        </option>
-                      ))}
+                      {upcoming && (
+                        <optgroup label="Tarife ab Jahresbeginn">
+                          {feeTypes.data
+                            ?.filter((f) => upcoming.arts.includes(f.art))
+                            .map((f) => (
+                              <option key={f.art} value={f.art}>
+                                {f.bezeichnung ?? `Art ${f.art}`}
+                              </option>
+                            ))}
+                        </optgroup>
+                      )}
+                      {feeTypes.data
+                        ?.filter((f) => !upcoming?.arts.includes(f.art))
+                        .map((f) => (
+                          <option key={f.art} value={f.art}>
+                            {f.bezeichnung ?? `Art ${f.art}`}
+                          </option>
+                        ))}
                     </select>
                   </div>
                   <div className="flex flex-col gap-1.5">
