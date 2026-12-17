@@ -1,5 +1,5 @@
 import { ORPCError } from "@orpc/server";
-import { and, between, eq, ne } from "drizzle-orm";
+import { and, between, eq, gt, min, ne } from "drizzle-orm";
 import type { DB } from "~/server/db/client";
 import { memberNotDeleted } from "~/server/db/member-filters";
 import { contractsTable as contracts } from "~/server/db/schema/contracts";
@@ -45,6 +45,18 @@ export async function feeOutlook(
           (c) => [c.id, c.series ?? c.id],
         ),
       );
+      // Invoice runs have no fee_run_item proving which portion was an admission fee.
+      // Keep that uncertainty separate from fees already projected in the first year.
+      const firstBill = new Map(
+        (
+          await tx
+            .select({ id: postings.contractId, year: min(postings.billingYear) })
+            .from(postings)
+            .innerJoin(contracts, eq(contracts.id, postings.contractId))
+            .where(and(ne(postings.status, "cancelled"), gt(contracts.aufnahmegeb, "0")))
+            .groupBy(postings.contractId)
+        ).map((row) => [row.id, row.year]),
+      );
       const enrollment = new Set<string>();
       const years = [];
       let previous = new Map<string, { id: string; amount: number }>();
@@ -78,6 +90,7 @@ export async function feeOutlook(
           pending = 0,
           returned = 0,
           planned = 0,
+          uncertainFees = 0,
           excluded = 0,
           conflicts = 0,
           otherPayer = 0;
@@ -106,10 +119,16 @@ export async function feeOutlook(
             ).length;
             for (const item of [...preview.candidates, ...preview.invoices]) {
               // Simulate the first collection once across both years without writing a run.
-              const amount =
-                cents(item.amount) -
-                (enrollment.has(item.contractId) ? cents(item.aufnahmegeb) : 0);
-              if (item.includesAufnahmegebuhr) enrollment.add(item.contractId);
+              let amount = cents(item.amount);
+              if (item.includesAufnahmegebuhr) {
+                const first = firstBill.get(item.contractId);
+                if (first != null && first < year) {
+                  uncertainFees += cents(item.aufnahmegeb);
+                  amount -= cents(item.aufnahmegeb);
+                } else if (enrollment.has(item.contractId)) {
+                  amount -= cents(item.aufnahmegeb);
+                } else enrollment.add(item.contractId);
+              }
               if (item.zahlerMemberId !== item.memberId) otherPayer++;
               add(item, amount);
               planned += amount;
@@ -142,6 +161,7 @@ export async function feeOutlook(
           pending,
           returned,
           planned,
+          uncertainFees,
           total: billed + planned,
           excluded,
           conflicts,

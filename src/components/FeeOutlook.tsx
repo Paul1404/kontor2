@@ -103,6 +103,13 @@ export function FeeOutlook() {
           </span>
         )}
       </div>
+      {selected.uncertainFees > 0 && (
+        <p className="mt-2 text-sm">
+          Die Laufvorschau enthält {money(selected.uncertainFees)} Aufnahmegebühren für bereits
+          früher abgerechnete Verträge. Die Prognose lässt sie vorsorglich weg. Bitte vor dem
+          Beitragslauf prüfen.
+        </p>
+      )}
       {selected.warning && <p className="mt-2 text-sm text-destructive">{selected.warning}</p>}
       <dl className="my-4 grid grid-cols-2 gap-3 border-y py-3 text-sm lg:grid-cols-4">
         {(

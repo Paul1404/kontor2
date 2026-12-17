@@ -85,7 +85,8 @@ describe.skipIf(!onTestDb)("basic finance regressions (integration)", () => {
         vertragNr: `${MARKER}-invoice`,
         art: 7001,
         artName: "Rechnung",
-        betrag: "60",
+        betrag: "55",
+        aufnahmegeb: "5",
         vertragBegin: new Date(`${YEAR}-01-01T00:00:00Z`),
         isDirectDebit: false,
       })
@@ -146,6 +147,8 @@ describe.skipIf(!onTestDb)("basic finance regressions (integration)", () => {
       billed: 0,
       total: 6000,
     });
+    const nextYear = async () => (await feeOutlook(db(), YEAR)).years.at(-1);
+    expect(await nextYear()).toMatchObject({ planned: 5500, uncertainFees: 0 });
     const committed = await call(
       appRouter.feeRuns.commit,
       {
@@ -159,6 +162,7 @@ describe.skipIf(!onTestDb)("basic finance regressions (integration)", () => {
     runId = committed.feeRunId;
     expect(committed.xmlFilename).toBeNull();
     expect(committed.invoiceCount).toBe(1);
+    expect(await nextYear()).toMatchObject({ planned: 5500, uncertainFees: 500 });
     expect(await outlook()).toMatchObject({ planned: 0, billed: 6000, total: 6000, open: 6000 });
 
     const [posting] = await db()
