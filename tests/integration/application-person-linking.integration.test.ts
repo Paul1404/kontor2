@@ -20,6 +20,7 @@ import { relationshipsTable } from "~/server/db/schema/relationships";
 import { sepaMandatesTable } from "~/server/db/schema/sepa";
 import type { AppContext } from "~/server/orpc/context";
 import { appRouter } from "~/server/orpc/router";
+import { buildFeeRunPreview } from "~/server/sepa/build-fee-run";
 import { selectMandate } from "~/server/sepa/select-mandate";
 
 // Only external file storage is mocked. Approval, audit, snapshots, contracts,
@@ -329,6 +330,24 @@ describe.skipIf(!onTestDb)("application links each person (integration)", () => 
         .select()
         .from(contractsTable)
         .where(inArray(contractsTable.memberId, [result.memberId, partner.id, child.id]));
+      const memberIds = [result.memberId, partner.id, child.id];
+      const current = await buildFeeRunPreview(db(), {
+        billingYear: year,
+        falligkeitsdatum: new Date(Date.UTC(year, 11, 30)),
+        memberIds,
+      });
+      expect(current.candidates).toHaveLength(0);
+      expect(current.invoices).toHaveLength(0);
+      const next = await buildFeeRunPreview(db(), {
+        billingYear: year + 1,
+        falligkeitsdatum: new Date(Date.UTC(year + 1, 1, 1)),
+        memberIds,
+      });
+      expect(next.invoices).toHaveLength(0);
+      expect(next.candidates).toMatchObject([
+        { memberId: result.memberId, art: 990201, zahlerMemberId: result.memberId },
+      ]);
+      expect(Number(next.candidates[0]?.amount)).toBe(100);
       expect(rows).toHaveLength(5);
       expect(rows.filter((r) => !r.vertragEnde)).toMatchObject([
         { memberId: result.memberId, art: 990201, vertragBegin: new Date(effectiveFrom) },
