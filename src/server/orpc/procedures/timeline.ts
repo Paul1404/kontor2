@@ -14,12 +14,7 @@ import { authedProc } from "~/server/orpc/base";
  */
 
 export type TimelineKind =
-  | "audit"
-  | "dunning"
-  | "kulanz"
-  | "rundschreiben"
-  | "sepa_return"
-  | "ehrung";
+  "audit" | "dunning" | "kulanz" | "rundschreiben" | "sepa_return" | "ehrung";
 
 export type TimelineEvent = {
   id: string;

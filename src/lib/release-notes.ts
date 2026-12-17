@@ -41,13 +41,24 @@ export type Release = {
  */
 export const RELEASES: Release[] = [
   {
-    version: "6.4.0",
+    version: "6.5.0",
     date: "2026-12-17",
     changes: [
       {
         category: "feature",
         description:
           "Nach dem Jahreseinzug gilt für Neuaufnahmen die geplante Beitragsstaffel ab 1. Januar. Der Eintritt kann weiterhin im laufenden Jahr liegen.",
+      },
+    ],
+  },
+  {
+    version: "6.4.0",
+    date: "2026-12-17",
+    changes: [
+      {
+        category: "feature",
+        description:
+          "Der Vorstand sieht in der Übersicht die erwarteten Beiträge für dieses und nächstes Jahr, die Veränderung je Beitragsart und den Zahlungsstand.",
       },
     ],
   },

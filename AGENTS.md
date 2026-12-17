@@ -380,8 +380,16 @@ Beiträge, Altersgrenzen und explizite Beitragsarten je Antragsrolle. Auswahl
 über `applicationFeeSettings` nach Europe/Berlin, ohne Cronjob. Ohne geplante
 Zuordnung gilt die geplante Staffel, kein alter Rollen-Tarif. Vorschau und
 Einreichung verwenden dieselbe Auswahl; gespeicherte Anträge behalten ihren
-Betrag. Der Server prüft den vom Formular bestätigten Betrag erneut. Nach einem eingereichten regulären Lauf mit erreichter Fälligkeit und
-Positionen verwendet `nextAdmissionSchedule` die geplante Staffel zum nächsten
+Betrag. Der Server prüft den vom Formular bestätigten Betrag erneut.
+Nach einem eingereichten regulären Lauf mit erreichter Fälligkeit und Positionen
+verwendet `nextAdmissionSchedule` die geplante Staffel zum nächsten
 1. Januar für neue Anträge und den ersten Vertrag. Der Eintritt bleibt separat.
 Vor dem Einzug erhalten reguläre Aufnahmen den geplanten Nachfolger über
 den Vertragswechsel. Beide Anlagewege bleiben in einer Transaktion.
+
+## Beitragsprognose
+
+`dashboard.feeOutlook` nutzt für Vorstand und Admin die schreibgeschützte
+Beitragsvorschau im selben Datenbankstand wie die Sollstellungen. Vergleiche
+folgen der Vertragsserie, nicht dem Zahler. Bei `eingezogen` enthält
+`paidAmount` bereits den Einzugsbetrag. Diese Beträge separat ausweisen.

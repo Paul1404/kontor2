@@ -90,8 +90,7 @@ async function checkAppConfig(): Promise<void> {
 }
 
 type Result =
-  | { name: string; ok: true; ms: number }
-  | { name: string; ok: false; ms: number; error: string };
+  { name: string; ok: true; ms: number } | { name: string; ok: false; ms: number; error: string };
 
 async function run(name: string, fn: () => Promise<void>): Promise<Result> {
   const start = performance.now();

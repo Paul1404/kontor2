@@ -10,11 +10,7 @@ import { applicationFeeDay } from "~/lib/application-fee-schedule";
  */
 
 export type AntragKategorie =
-  | "kind"
-  | "jugendlich"
-  | "junger_erwachsener"
-  | "erwachsener"
-  | "familie";
+  "kind" | "jugendlich" | "junger_erwachsener" | "erwachsener" | "familie";
 
 export type Antragstyp = "einzel" | "kind" | "familie";
 

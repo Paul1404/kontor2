@@ -1,6 +1,6 @@
 import { ORPCError } from "@orpc/server";
 import { and, eq, gt, inArray, isNull, lte, ne, or } from "drizzle-orm";
-import type { DB } from "~/server/db/client";
+import type { DBOrTx } from "~/server/db/client";
 import { memberNotDeleted } from "~/server/db/member-filters";
 import type { Contract } from "~/server/db/schema/contracts";
 import { contractsTable } from "~/server/db/schema/contracts";
@@ -133,7 +133,7 @@ export type PreviewParams = {
  * Called from both `feeRuns.preview` and `feeRuns.commit` so the commit
  * snapshot exactly mirrors what the user saw.
  */
-export async function buildFeeRunPreview(db: DB, params: PreviewParams): Promise<Preview> {
+export async function buildFeeRunPreview(db: DBOrTx, params: PreviewParams): Promise<Preview> {
   const { billingYear, mandateOverrides = {} } = params;
   const memberIdFilter = params.memberIds && params.memberIds.length > 0 ? params.memberIds : null;
   const yearStart = new Date(Date.UTC(billingYear, 0, 1));

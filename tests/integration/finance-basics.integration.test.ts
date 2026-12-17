@@ -5,9 +5,11 @@ import type { Session } from "~/server/auth/auth";
 import { db } from "~/server/db/client";
 import { users } from "~/server/db/schema/auth";
 import { contractsTable } from "~/server/db/schema/contracts";
+import { familienMitgliederTable, familienTable } from "~/server/db/schema/familien";
 import { feeRunsTable, sollStellungenTable } from "~/server/db/schema/fee-runs";
 import { membersTable } from "~/server/db/schema/members";
 import { organizationSettingsTable } from "~/server/db/schema/organization-settings";
+import { feeOutlook } from "~/server/domain/fee-outlook";
 import type { AppContext } from "~/server/orpc/context";
 import { appRouter } from "~/server/orpc/router";
 
@@ -83,7 +85,8 @@ describe.skipIf(!onTestDb)("basic finance regressions (integration)", () => {
         vertragNr: `${MARKER}-invoice`,
         art: 7001,
         artName: "Rechnung",
-        betrag: "60",
+        betrag: "55",
+        aufnahmegeb: "5",
         vertragBegin: new Date(`${YEAR}-01-01T00:00:00Z`),
         isDirectDebit: false,
       })
@@ -122,6 +125,13 @@ describe.skipIf(!onTestDb)("basic finance regressions (integration)", () => {
     expect(result.rows.some((row) => row.id === memberId)).toBe(true);
   });
 
+  it("restricts forecasts to the board", async () => {
+    const context = vorstandContext();
+    Object.assign(context.session!.user, { role: "readonly" });
+    await expect(
+      call(appRouter.dashboard.feeOutlook, undefined, { context }),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
   it("commits an invoice-only run, refuses a partial cancellation, then excludes the cancelled posting from finance reports", async () => {
     const preview = await call(
       appRouter.feeRuns.preview,
@@ -131,6 +141,14 @@ describe.skipIf(!onTestDb)("basic finance regressions (integration)", () => {
     expect(preview.candidates).toHaveLength(0);
     expect(preview.invoices.some((item) => item.contractId === invoiceContractId)).toBe(true);
 
+    const outlook = async () => (await feeOutlook(db(), YEAR)).years.at(-2);
+    expect(await outlook()).toMatchObject({
+      planned: Number(preview.totals.invoiceTotal) * 100,
+      billed: 0,
+      total: 6000,
+    });
+    const nextYear = async () => (await feeOutlook(db(), YEAR)).years.at(-1);
+    expect(await nextYear()).toMatchObject({ planned: 5500, uncertainFees: 0 });
     const committed = await call(
       appRouter.feeRuns.commit,
       {
@@ -144,6 +162,8 @@ describe.skipIf(!onTestDb)("basic finance regressions (integration)", () => {
     runId = committed.feeRunId;
     expect(committed.xmlFilename).toBeNull();
     expect(committed.invoiceCount).toBe(1);
+    expect(await nextYear()).toMatchObject({ planned: 5500, uncertainFees: 500 });
+    expect(await outlook()).toMatchObject({ planned: 0, billed: 6000, total: 6000, open: 6000 });
 
     const [posting] = await db()
       .select({ id: sollStellungenTable.id })
@@ -158,6 +178,7 @@ describe.skipIf(!onTestDb)("basic finance regressions (integration)", () => {
       .update(sollStellungenTable)
       .set({ paidAmount: "1", openAmount: "59" })
       .where(eq(sollStellungenTable.id, posting!.id));
+    expect(await outlook()).toMatchObject({ paid: 100, open: 5900 });
     await expect(
       call(appRouter.feeRuns.cancel, { id: runId }, { context: vorstandContext() }),
     ).rejects.toThrow(/nicht vollständig storniert/);
@@ -168,6 +189,7 @@ describe.skipIf(!onTestDb)("basic finance regressions (integration)", () => {
       .where(eq(sollStellungenTable.id, posting!.id));
     await call(appRouter.feeRuns.cancel, { id: runId }, { context: vorstandContext() });
 
+    expect(await outlook()).toMatchObject({ planned: 6000, billed: 0, open: 0 });
     const report = await call(
       appRouter.reports.finanzbericht,
       { year: YEAR },
@@ -176,5 +198,92 @@ describe.skipIf(!onTestDb)("basic finance regressions (integration)", () => {
     expect(Number(report.totals.billed)).toBe(0);
     expect(Number(report.totals.open)).toBe(0);
     expect(report.totals.count).toBe(0);
+  });
+
+  it("tracks a family tariff succession and distinguishes collection from returns", async () => {
+    const [member] = await db()
+      .select({ adr: membersTable.adrNr })
+      .from(membersTable)
+      .where(eq(membersTable.id, memberId));
+    const [payer] = await db()
+      .insert(membersTable)
+      .values({ adrNr: member!.adr + 1, memberNo: MARKER })
+      .returning();
+    const [family] = await db()
+      .insert(familienTable)
+      .values({ name: MARKER, zahlerMemberId: payer!.id })
+      .returning();
+    try {
+      await db()
+        .insert(familienMitgliederTable)
+        .values([
+          { familieId: family!.id, memberId: payer!.id, rolle: "zahler" },
+          { familieId: family!.id, memberId, rolle: "kind" },
+        ]);
+      const change = new Date("2027-01-01");
+      const base = {
+        memberId,
+        adrNr: member!.adr,
+        seriesId: crypto.randomUUID(),
+        isDirectDebit: false,
+        zahlerMemberId: payer!.id,
+      };
+      const [old] = await db()
+        .insert(contractsTable)
+        .values([
+          {
+            ...base,
+            vertragNr: MARKER + "-old",
+            art: 81001,
+            betrag: "60.25",
+            vertragBegin: new Date("2026-01-01"),
+            vertragEnde: change,
+          },
+          {
+            ...base,
+            vertragNr: MARKER + "-new",
+            art: 81002,
+            betrag: "72.50",
+            vertragBegin: change,
+          },
+        ])
+        .returning();
+      const outlook = async () => (await feeOutlook(db(), 2026)).years.at(-1);
+      expect(await outlook()).toMatchObject({
+        switchCount: 1,
+        switched: 1225,
+        otherPayer: 1,
+        planned: 7250,
+      });
+      const [posting] = await db()
+        .insert(sollStellungenTable)
+        .values({
+          contractId: old!.id,
+          memberId,
+          billingYear: 2027,
+          falligkeitsdatum: "2027-01-02",
+          amount: "60.25",
+          paidAmount: "60.25",
+          openAmount: "0",
+          status: "eingezogen",
+        })
+        .returning();
+      expect(await outlook()).toMatchObject({ billed: 6025, planned: 0, submitted: 6025, paid: 0 });
+      await db()
+        .update(sollStellungenTable)
+        .set({ status: "returned", paidAmount: "0", openAmount: "60.25" })
+        .where(eq(sollStellungenTable.id, posting!.id));
+      expect(await outlook()).toMatchObject({
+        billed: 6025,
+        planned: 0,
+        submitted: 0,
+        returned: 6025,
+        open: 6025,
+        paid: 0,
+      });
+    } finally {
+      await db().delete(familienTable).where(eq(familienTable.id, family!.id));
+      await db().delete(membersTable).where(eq(membersTable.id, payer!.id));
+    }
   });
 });
