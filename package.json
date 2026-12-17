@@ -57,7 +57,7 @@
     "@orpc/tanstack-query": "^1.17.3",
     "@react-pdf/renderer": "4.9.0",
     "@tanstack/react-form": "^1.33.6",
-    "@tanstack/react-query": "^5.108.6",
+    "@tanstack/react-query": "^5.108.7",
     "@tanstack/react-router": "^1.171.0",
     "@tanstack/react-start": "^1.170.1",
     "@tanstack/react-table": "^9.3.1",
