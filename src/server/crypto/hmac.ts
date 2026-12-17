@@ -7,8 +7,7 @@ export function signPayload(secret: string, timestamp: number, rawBody: string):
 }
 
 export type VerifyResult =
-  | { ok: true }
-  | { ok: false; reason: "missing_headers" | "stale_timestamp" | "bad_signature" };
+  { ok: true } | { ok: false; reason: "missing_headers" | "stale_timestamp" | "bad_signature" };
 
 export function verifySignature(opts: {
   secret: string;

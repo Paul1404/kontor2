@@ -32,9 +32,7 @@ export type MandatLite = {
 };
 
 export type NachtragPlan =
-  | { kind: "create" }
-  | { kind: "reactivate"; mandateId: string }
-  | { kind: "skip"; reason: string };
+  { kind: "create" } | { kind: "reactivate"; mandateId: string } | { kind: "skip"; reason: string };
 
 function isUsable(m: MandatLite): boolean {
   if (m.isDeleted || m.widerrufenAm != null) return false;
