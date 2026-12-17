@@ -149,17 +149,22 @@ function AntragDetailPage() {
 
   const [art, setArt] = useState<number | "">("");
   const [betrag, setBetrag] = useState("");
-  const [personLinks, setPersonLinks] = useState<Record<string, string>>({});
-  const linkTo = personLinks.primary ?? null;
-  // Route changes must discard selections from the previous application.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: reset is keyed by the application route
-  useEffect(() => {
-    setPersonLinks({});
-  }, [id]);
+  const [selection, setSelection] = useState<{ id: string; links: Record<string, string> } | null>(
+    null,
+  );
+  const automatic: Record<string, string> = Object.fromEntries(
+    (dupes.data?.links ?? []).map((l) => [l.personKey, l.memberId]),
+  );
+  const personLinks = selection?.id === id ? { ...selection.links, ...automatic } : automatic;
+  const linkTo = personLinks.primary;
+  const transition = dupes.data?.transition;
+  const selectedArt = transition ? (dupes.data?.art ?? "") : art || dupes.data?.art || "";
   const [declineReason, setDeclineReason] = useState("");
   const [msg, setMsg] = useState<string | null>(null);
   const selectedFeeType =
-    art === "" ? null : (feeTypes.data?.find((feeType) => feeType.art === art) ?? null);
+    selectedArt === ""
+      ? null
+      : (feeTypes.data?.find((feeType) => feeType.art === selectedArt) ?? null);
 
   const [notes, setNotes] = useState("");
   const [workStatus, setWorkStatus] = useState<WorkflowStatus>("neu");
@@ -181,10 +186,8 @@ function AntragDetailPage() {
     setWorkStatus(
       (WORKFLOW_STATUS as readonly string[]).includes(s) ? (s as WorkflowStatus) : "neu",
     );
-    // Pre-select the Beitragsart matched at submit time so the approved contract
-    // uses the same Beitragsart the applicant was quoted from. The Vorstand can
-    // still change it; the Betrag field falls back to the quoted Jahresbeitrag.
-    if (detail.data.vorgeschlageneArt != null) setArt(detail.data.vorgeschlageneArt);
+    setArt("");
+    setBetrag("");
   }, [detail.data]);
 
   const invalidate = () => {
@@ -207,7 +210,8 @@ function AntragDetailPage() {
     mutationFn: () =>
       orpc.applications.approve({
         id,
-        art: art === "" ? null : Number(art),
+        art: selectedArt === "" ? null : Number(selectedArt),
+        transitionRevision: transition?.revision ?? null,
         betrag: betrag.trim() || null,
         personLinks: Object.entries(personLinks).map(([personKey, memberId]) => ({
           personKey,
@@ -696,9 +700,8 @@ function AntragDetailPage() {
             </CardHeader>
             <CardContent className="flex flex-col gap-4">
               <p className="text-sm text-muted-foreground">
-                Übernimmt die Personen aus dem Antrag. Bestehende Datensätze können einzeln
-                verknüpft werden. Die eingereichte Bankverbindung wird beim Zahler übernommen. Ein
-                Beitragsvertrag wird bei Bedarf ergänzt.
+                Die eingereichte Bankverbindung wird beim Zahler übernommen. Bestehende
+                Mitgliedsnummern und Eintrittsdaten bleiben erhalten.
               </p>
 
               {dupes.isLoading ? (
@@ -708,14 +711,16 @@ function AntragDetailPage() {
               ) : dupes.data ? (
                 <ApplicationPersonLinks
                   people={dupes.data.people}
+                  automatic={automatic}
+                  unresolved={dupes.data.unresolved}
                   personLinks={personLinks}
                   disabled={approve.isPending}
                   onChange={(key, memberId) =>
-                    setPersonLinks((current) => {
-                      const next = { ...current };
+                    setSelection(() => {
+                      const next = { ...personLinks };
                       if (memberId) next[key] = memberId;
                       else delete next[key];
-                      return next;
+                      return { id, links: next };
                     })
                   }
                   renderApplicationLink={(applicationId) => (
@@ -731,13 +736,14 @@ function AntragDetailPage() {
               ) : null}
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <Label className="flex flex-col gap-1.5">
-                  <span>Beitragsart (optional)</span>
+                  <span>Beitragsart</span>
                   <select
-                    value={art}
+                    value={selectedArt}
+                    disabled={!!transition}
                     onChange={(e) => setArt(e.target.value === "" ? "" : Number(e.target.value))}
                     className="h-10 rounded-md border border-input bg-background px-3 text-sm"
                   >
-                    <option value="">Kein Vertrag</option>
+                    <option value="">Automatisch ermitteln</option>
                     {feeTypes.data
                       ?.filter((f) => f.nichAktiv !== "J")
                       .map((f) => (
@@ -755,24 +761,39 @@ function AntragDetailPage() {
                       formatDecimalInput(selectedFeeType?.betrag1 ?? a.jahresbeitrag) ||
                       "z. B. 54,00"
                     }
-                    value={betrag}
+                    disabled={!!transition}
+                    value={transition ? formatDecimalInput(transition.amount) : betrag}
                     onChange={(e) => setBetrag(e.target.value)}
                   />
                 </Label>
               </div>
-              {art === "" ? (
+              {transition && (
+                <p className="text-sm font-medium">
+                  Ab {formatDate(transition.date)} gilt ein Familienbeitrag von{" "}
+                  {formatCurrency(transition.amount)} pro Jahr. Bei Genehmigung enden die{" "}
+                  {transition.count} geplanten Einzelverträge zum selben Datum. Bereits eingezogene
+                  Beiträge bleiben erhalten.
+                </p>
+              )}
+              {selectedArt === "" ? (
                 <div className="flex items-start gap-2 rounded-lg border border-amber-300/60 bg-amber-50 p-3 text-sm text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300">
                   <AlertTriangle className="mt-0.5 size-4 shrink-0" />
                   <span>
-                    Ohne Beitragsart wird kein Vertrag angelegt. Das Mitglied wird dann nicht
-                    abgerechnet, bis später ein Vertrag erfasst wird.
+                    Keine eindeutige Beitragsart gefunden. Bei einem kostenpflichtigen Antrag bitte
+                    auswählen.
                   </span>
                 </div>
               ) : null}
               <Button
                 type="button"
                 className="self-start"
-                disabled={approve.isPending || dupes.isPending || dupes.isError}
+                disabled={
+                  approve.isPending ||
+                  dupes.isPending ||
+                  dupes.isError ||
+                  dupes.data?.unresolved.some((key) => !personLinks[key]) ||
+                  (!selectedArt && Number(a.jahresbeitrag) > 0)
+                }
                 onClick={() => {
                   setMsg(null);
                   approve.mutate();

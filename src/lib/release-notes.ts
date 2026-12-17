@@ -41,6 +41,17 @@ export type Release = {
  */
 export const RELEASES: Release[] = [
   {
+    version: "6.3.0",
+    date: "2026-12-17",
+    changes: [
+      {
+        category: "feature",
+        description:
+          "Bei der Genehmigung ordnet Kontor2 Personen anhand von Namen und Geburtsdatum zu und schlägt die passende Beitragsart vor. Bei Familien zeigt die Vorschau, welche geplanten Einzelverträge der Familienbeitrag ersetzt.",
+      },
+    ],
+  },
+  {
     version: "6.2.0",
     date: "2026-12-04",
     changes: [
