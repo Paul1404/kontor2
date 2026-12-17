@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { Card, CardTitle } from "~/components/ui/card";
 import { QueryError } from "~/components/ui/query-error";
@@ -85,7 +86,16 @@ export function FeeOutlook() {
               <span className="mt-2 flex h-2 overflow-hidden rounded bg-muted" aria-hidden="true">
                 <span className="bg-brand" style={{ width: `${(100 * y.billed) / peak}%` }} />
                 <span className="bg-sky-500" style={{ width: `${(100 * y.planned) / peak}%` }} />
+                <span
+                  className="bg-amber-500"
+                  style={{ width: `${(100 * y.unresolvedAmount) / peak}%` }}
+                />
               </span>
+              {y.unresolvedCount > 0 && (
+                <span className="text-xs">
+                  Davon {money(y.unresolvedAmount)} mit ungeklärtem Zahler
+                </span>
+              )}
               {y.warning && <span className="text-xs">Prognose nicht verfügbar</span>}
             </button>
           );
@@ -103,6 +113,20 @@ export function FeeOutlook() {
           </span>
         )}
       </div>
+      {selected.unresolvedCount > 0 && (
+        <p className="mt-3 rounded-md bg-amber-500/10 p-3 text-sm">
+          <span className="inline-block size-2.5 rounded-sm bg-amber-500" /> Die Prognose enthält{" "}
+          {money(selected.unresolvedAmount)} für{" "}
+          {selected.unresolvedCount === 1
+            ? "einen Vertrag"
+            : `${selected.unresolvedCount} Verträge`}{" "}
+          mit ungeklärtem Zahler. Vor dem Beitragslauf bitte die{" "}
+          <Link to="/app/familien" className="underline">
+            Familienzuordnung prüfen
+          </Link>
+          .
+        </p>
+      )}
       {selected.uncertainFees > 0 && (
         <p className="mt-2 text-sm">
           Die Laufvorschau enthält {money(selected.uncertainFees)} Aufnahmegebühren für bereits

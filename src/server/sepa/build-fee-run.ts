@@ -134,6 +134,32 @@ export type PreviewParams = {
  * snapshot exactly mirrors what the user saw.
  */
 export async function buildFeeRunPreview(db: DBOrTx, params: PreviewParams): Promise<Preview> {
+  return buildPreview(db, params);
+}
+
+type UnresolvedFee = Pick<
+  PreviewInvoice,
+  | "memberId"
+  | "contractId"
+  | "art"
+  | "artName"
+  | "amount"
+  | "aufnahmegeb"
+  | "includesAufnahmegebuhr"
+>;
+
+// Only the read-only dashboard can estimate a fee without establishing a payer.
+export async function buildFeeOutlookPreview(db: DBOrTx, params: PreviewParams) {
+  const unresolved: UnresolvedFee[] = [];
+  const preview = await buildPreview(db, params, unresolved);
+  return { ...preview, unresolved };
+}
+
+async function buildPreview(
+  db: DBOrTx,
+  params: PreviewParams,
+  estimates?: UnresolvedFee[],
+): Promise<Preview> {
   const { billingYear, mandateOverrides = {} } = params;
   const memberIdFilter = params.memberIds && params.memberIds.length > 0 ? params.memberIds : null;
   const yearStart = new Date(Date.UTC(billingYear, 0, 1));
@@ -208,10 +234,12 @@ export async function buildFeeRunPreview(db: DBOrTx, params: PreviewParams): Pro
   // resolveZahler). Pro Vertrag, weil ein Mitglied mehrere Vertraege mit
   // unterschiedlichen Zahlern haben kann.
   const memberIds = Array.from(new Set(rows.map((r) => r.member.id)));
-  const zahlerCtx = await loadZahlerContext(db, memberIds);
+  const unresolved = estimates ? new Set<string>() : undefined;
+  const zahlerCtx = await loadZahlerContext(db, memberIds, unresolved);
   const now = new Date();
   const zahlerByContract = new Map<string, ReturnType<typeof resolveZahler>>();
   for (const { contract, member } of rows) {
+    if (unresolved?.has(member.id)) continue;
     zahlerByContract.set(
       contract.id,
       resolveZahler({
@@ -346,25 +374,41 @@ export async function buildFeeRunPreview(db: DBOrTx, params: PreviewParams): Pro
       continue;
     }
 
+    const aufnRaw = parseAmount(contract.aufnahmegeb);
+    const includeAufn = aufnRaw > 0 && !aufnGesehen.has(contract.id);
+
+    // Anteilige Berechnung: nur der Jahresbeitrag wird gekürzt, die
+    // Aufnahmegebühr bleibt unangetastet und wird weiterhin nur einmal erhoben.
+    const proration = computeProration({
+      start: contract.vertragBegin ?? member.eintritt ?? null,
+      end:
+        contract.vertragEnde ??
+        contract.gekuendZum ??
+        member.austritt ??
+        member.verstorbenAm ??
+        null,
+      year: billingYear,
+      modus,
+      einheit,
+    });
+    const baseCents = applyFactor(toCents(baseAmount), proration.factor);
+    const totalCents = baseCents + (includeAufn ? toCents(aufnRaw) : 0n);
+
+    if (estimates && unresolved?.has(member.id)) {
+      if (totalCents > 0n)
+        estimates.push({
+          memberId: member.id,
+          contractId: contract.id,
+          art: contract.art,
+          artName: contract.artName,
+          amount: centsToAmount(totalCents),
+          aufnahmegeb: includeAufn ? centsToAmount(toCents(aufnRaw)) : "0.00",
+          includesAufnahmegebuhr: includeAufn,
+        });
+      continue;
+    }
+
     if (!contract.isDirectDebit) {
-      // Rechnungszahler: keine Lastschrift, aber derselbe (anteilige) Beitrag.
-      // Beim Commit wird daraus eine offene Sollstellung (Rechnung).
-      const aufnRawInv = parseAmount(contract.aufnahmegeb);
-      const includeAufnInv = aufnRawInv > 0 && !aufnGesehen.has(contract.id);
-      const prorationInv = computeProration({
-        start: contract.vertragBegin ?? member.eintritt ?? null,
-        end:
-          contract.vertragEnde ??
-          contract.gekuendZum ??
-          member.austritt ??
-          member.verstorbenAm ??
-          null,
-        year: billingYear,
-        modus,
-        einheit,
-      });
-      const baseCentsInv = applyFactor(toCents(baseAmount), prorationInv.factor);
-      const totalCentsInv = baseCentsInv + (includeAufnInv ? toCents(aufnRawInv) : 0n);
       const zahlerInv = zahlerByContract.get(contract.id) ?? {
         zahlerId: member.id,
         quelle: "selbst" as const,
@@ -376,12 +420,12 @@ export async function buildFeeRunPreview(db: DBOrTx, params: PreviewParams): Pro
         vertragNr: contract.vertragNr,
         art: contract.art,
         artName: contract.artName,
-        baseAmount: centsToAmount(baseCentsInv),
-        aufnahmegeb: includeAufnInv ? centsToAmount(toCents(aufnRawInv)) : "0.00",
-        amount: centsToAmount(totalCentsInv),
-        includesAufnahmegebuhr: includeAufnInv,
-        prorationFactor: prorationInv.factor,
-        prorationLabel: prorationInv.label,
+        baseAmount: centsToAmount(baseCents),
+        aufnahmegeb: includeAufn ? centsToAmount(toCents(aufnRaw)) : "0.00",
+        amount: centsToAmount(totalCents),
+        includesAufnahmegebuhr: includeAufn,
+        prorationFactor: proration.factor,
+        prorationLabel: proration.label,
         zahlerMemberId: zahlerInv.zahlerId,
       });
       continue;
@@ -448,26 +492,6 @@ export async function buildFeeRunPreview(db: DBOrTx, params: PreviewParams): Pro
       });
       continue;
     }
-
-    const aufnRaw = parseAmount(contract.aufnahmegeb);
-    const includeAufn = aufnRaw > 0 && !aufnGesehen.has(contract.id);
-
-    // Anteilige Berechnung: nur der Jahresbeitrag wird gekürzt, die
-    // Aufnahmegebühr bleibt unangetastet und wird weiterhin nur einmal erhoben.
-    const proration = computeProration({
-      start: contract.vertragBegin ?? member.eintritt ?? null,
-      end:
-        contract.vertragEnde ??
-        contract.gekuendZum ??
-        member.austritt ??
-        member.verstorbenAm ??
-        null,
-      year: billingYear,
-      modus,
-      einheit,
-    });
-    const baseCents = applyFactor(toCents(baseAmount), proration.factor);
-    const totalCents = baseCents + (includeAufn ? toCents(aufnRaw) : 0n);
 
     if (totalCents <= 0n) {
       // A positive fee can prorate down to 0,00 (e.g. a few days at a low rate).

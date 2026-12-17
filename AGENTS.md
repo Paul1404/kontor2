@@ -393,3 +393,6 @@ den Vertragswechsel. Beide Anlagewege bleiben in einer Transaktion.
 Beitragsvorschau im selben Datenbankstand wie die Sollstellungen. Vergleiche
 folgen der Vertragsserie, nicht dem Zahler. Bei `eingezogen` enthält
 `paidAmount` bereits den Einzugsbetrag. Diese Beträge separat ausweisen.
+Nur die Prognose darf Beiträge mit ungeklärtem Zahler als Schätzung ausweisen.
+Sie zählen nach Prüfung der Sollstellungen und Sperren zum Jahresbetrag,
+aber nie als abrechenbar. Beitragslauf und Mahnwesen bleiben strikt.

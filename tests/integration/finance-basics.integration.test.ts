@@ -9,6 +9,7 @@ import { familienMitgliederTable, familienTable } from "~/server/db/schema/famil
 import { feeRunsTable, sollStellungenTable } from "~/server/db/schema/fee-runs";
 import { membersTable } from "~/server/db/schema/members";
 import { organizationSettingsTable } from "~/server/db/schema/organization-settings";
+import { relationshipsTable } from "~/server/db/schema/relationships";
 import { feeOutlook } from "~/server/domain/fee-outlook";
 import type { AppContext } from "~/server/orpc/context";
 import { appRouter } from "~/server/orpc/router";
@@ -198,6 +199,95 @@ describe.skipIf(!onTestDb)("basic finance regressions (integration)", () => {
     expect(Number(report.totals.billed)).toBe(0);
     expect(Number(report.totals.open)).toBe(0);
     expect(report.totals.count).toBe(0);
+  });
+
+  it("estimates unresolved family contributions without authorizing collection or duplicating postings", async () => {
+    const [m] = await db()
+      .select({ adr: membersTable.adrNr })
+      .from(membersTable)
+      .where(eq(membersTable.id, memberId));
+    const adr = m!.adr + 1;
+    const [child] = await db()
+      .insert(membersTable)
+      .values({ adrNr: adr, memberNo: MARKER })
+      .returning();
+    const childId = child!.id;
+    try {
+      await db().insert(relationshipsTable).values({
+        fromMemberId: childId,
+        toMemberId: memberId,
+        fromAdrNr: adr,
+        toAdrNr: m!.adr,
+        istVertreter: true,
+      });
+      const base = {
+        memberId: childId,
+        adrNr: adr,
+        seriesId: crypto.randomUUID(),
+        isDirectDebit: true,
+      };
+      const change = new Date(`${YEAR + 1}-01-01`);
+      const [old] = await db()
+        .insert(contractsTable)
+        .values([
+          { ...base, vertragNr: `${MARKER}-before`, art: 87001, betrag: "36", vertragEnde: change },
+          { ...base, vertragNr: `${MARKER}-after`, art: 87002, betrag: "45", vertragBegin: change },
+        ])
+        .returning();
+      await db()
+        .insert(sollStellungenTable)
+        .values({
+          memberId: childId,
+          contractId: old!.id,
+          billingYear: YEAR,
+          falligkeitsdatum: `${YEAR}-03-15`,
+          status: "eingezogen",
+          amount: "36",
+          paidAmount: "36",
+          openAmount: "0",
+        });
+      const { years } = await feeOutlook(db(), YEAR);
+      expect(years.at(-2)).toMatchObject({
+        warning: null,
+        billed: 3600,
+        submitted: 3600,
+        unresolvedCount: 0,
+        planned: 6000,
+        total: 9600,
+      });
+      expect(years.at(-1)).toMatchObject({
+        warning: null,
+        billed: 0,
+        unresolvedCount: 1,
+        unresolvedAmount: 4500,
+        planned: 5500,
+        total: 10000,
+        switched: 900,
+      });
+      expect(years.at(-1)?.groups).toContainEqual(
+        expect.objectContaining({ art: 87002, count: 1, total: 4500 }),
+      );
+      await expect(
+        call(
+          appRouter.feeRuns.preview,
+          { billingYear: YEAR + 1, falligkeitsdatum: `${YEAR + 1}-03-15` },
+          { context: vorstandContext() },
+        ),
+      ).rejects.toMatchObject({
+        code: "CONFLICT",
+        message: expect.stringContaining("Familienzuordnung"),
+      });
+      await db()
+        .update(membersTable)
+        .set({ beitragsbefreit: true })
+        .where(eq(membersTable.id, childId));
+      expect((await feeOutlook(db(), YEAR)).years.at(-1)).toMatchObject({
+        unresolvedCount: 0,
+        total: 5500,
+      });
+    } finally {
+      await db().delete(membersTable).where(eq(membersTable.id, childId));
+    }
   });
 
   it("tracks a family tariff succession and distinguishes collection from returns", async () => {
