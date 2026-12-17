@@ -832,7 +832,14 @@ export function AntragForm() {
                 <Reveal open={age != null} collapsedClassName="-mt-4">
                   <FeeCard
                     tarif={tarifLabel}
-                    betrag={fee.data ? formatCurrency(fee.data.jahresbeitrag) : null}
+                    betrag={
+                      fee.data
+                        ? formatCurrency(fee.data.jahresbeitrag) +
+                          (fee.data.beitragsbeginn
+                            ? " ab " + formatDate(fee.data.beitragsbeginn)
+                            : "")
+                        : null
+                    }
                     isMinor={isMinor}
                     loading={fee.isLoading}
                   />
@@ -1367,6 +1374,9 @@ export function AntragForm() {
 
                 <SummarySection title="Mitgliedschaft" onEdit={() => goTo(0)}>
                   <Row label="Tarif">{orEmpty(fee.data?.label)}</Row>
+                  {fee.data?.beitragsbeginn && (
+                    <Row label="Beitragsbeginn">{formatDate(fee.data.beitragsbeginn)}</Row>
+                  )}
                   <Row label="Jahresbeitrag">
                     {fee.data ? formatCurrency(fee.data.jahresbeitrag) : EMPTY_VALUE}
                   </Row>

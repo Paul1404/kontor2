@@ -380,6 +380,8 @@ Beiträge, Altersgrenzen und explizite Beitragsarten je Antragsrolle. Auswahl
 über `applicationFeeSettings` nach Europe/Berlin, ohne Cronjob. Ohne geplante
 Zuordnung gilt die geplante Staffel, kein alter Rollen-Tarif. Vorschau und
 Einreichung verwenden dieselbe Auswahl; gespeicherte Anträge behalten ihren
-Betrag. Der Server prüft den vom Formular bestätigten Betrag erneut. Reguläre neue
-Antragsaufnahmen vor dem Wechsel erhalten über denselben Vertragswechsel
-den geplanten Nachfolger. Beide Anlagewege bleiben in einer Transaktion.
+Betrag. Der Server prüft den vom Formular bestätigten Betrag erneut. Nach einem eingereichten regulären Lauf mit erreichter Fälligkeit und
+Positionen verwendet `nextAdmissionSchedule` die geplante Staffel zum nächsten
+1. Januar für neue Anträge und den ersten Vertrag. Der Eintritt bleibt separat.
+Vor dem Einzug erhalten reguläre Aufnahmen den geplanten Nachfolger über
+den Vertragswechsel. Beide Anlagewege bleiben in einer Transaktion.

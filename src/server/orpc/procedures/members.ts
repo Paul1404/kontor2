@@ -24,11 +24,13 @@ import { auditLogTable } from "~/server/db/schema/audit";
 import { contractsTable } from "~/server/db/schema/contracts";
 import { familienMitgliederTable } from "~/server/db/schema/familien";
 import { sollStellungenTable } from "~/server/db/schema/fee-runs";
+import { feeTypesTable } from "~/server/db/schema/fee-types";
 import { memberCancellationsTable } from "~/server/db/schema/member-cancellations";
 import { membersTable } from "~/server/db/schema/members";
 import { organizationSettingsTable } from "~/server/db/schema/organization-settings";
 import { relationshipsTable } from "~/server/db/schema/relationships";
 import { sepaMandatesTable } from "~/server/db/schema/sepa";
+import { nextAdmissionSchedule } from "~/server/domain/application/admission";
 import { executeAustritt } from "~/server/domain/austritt";
 import {
   deriveGeschlecht,
@@ -1999,6 +2001,13 @@ export const membersRouter = {
       return { ok: true, ...result };
     }),
 
+  admissionTerms: vorstandProc.handler(async ({ context }) => {
+    const schedule = await nextAdmissionSchedule(context.db);
+    return schedule
+      ? { start: schedule.effectiveFrom, arts: Object.values(schedule.feeTypes ?? {}) }
+      : null;
+  }),
+
   /**
    * Guided new-member entry: create the member and, in the same transaction,
    * assign departments and optionally a first contract and SEPA mandate. A
@@ -2069,8 +2078,29 @@ export const membersRouter = {
         : null;
 
       const result = await withUniqueRetry(() =>
-        context.db.transaction((tx) =>
-          onboardMember(tx, {
+        context.db.transaction(async (tx) => {
+          const schedule =
+            contract && !isKontakt && status === "aktiv" ? await nextAdmissionSchedule(tx) : null;
+          if (
+            schedule &&
+            contract &&
+            fallbackEintritt.slice(0, 4) ===
+              String(Number(schedule.effectiveFrom.slice(0, 4)) - 1) &&
+            (!contract.vertragBegin ||
+              contract.vertragBegin.toISOString().slice(0, 10) === fallbackEintritt)
+          ) {
+            const [tariff] = await tx
+              .select()
+              .from(feeTypesTable)
+              .where(eq(feeTypesTable.art, contract.art));
+            if (!tariff || tariff.nichAktiv === "J")
+              throw new ORPCError("CONFLICT", {
+                message: "Bitte eine aktive Beitragsart auswählen.",
+              });
+            contract.vertragBegin = new Date(schedule.effectiveFrom);
+            contract.betrag ??= tariff.betrag1;
+          }
+          return onboardMember(tx, {
             patch,
             isKontakt,
             status,
@@ -2081,8 +2111,8 @@ export const membersRouter = {
             actorId,
             actorEmail,
             requestId: context.requestId ?? null,
-          }),
-        ),
+          });
+        }),
       );
 
       await invalidateMemberCaches(context.tenant.key);
