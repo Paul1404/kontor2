@@ -41,6 +41,17 @@ export type Release = {
  */
 export const RELEASES: Release[] = [
   {
+    version: "6.6.1",
+    date: "2026-12-18",
+    changes: [
+      {
+        category: "fix",
+        description:
+          "Die Übersicht zählt eingezogene Beiträge wie der Finanzbericht als bezahlt. Der SEPA-Anteil bleibt separat sichtbar.",
+      },
+    ],
+  },
+  {
     version: "6.6.0",
     date: "2026-12-18",
     changes: [

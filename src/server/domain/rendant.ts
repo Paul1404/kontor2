@@ -20,7 +20,8 @@ export function revenueSnapshot({ years, current }: Awaited<ReturnType<typeof fe
       .map((y) => ({
         year: y.year,
         billed: y.billed,
-        paid: y.paid,
+        // Rendant adds these disjoint amounts once, including during independent deployments.
+        paid: y.paid - y.submitted,
         submitted: y.submitted,
         open: y.open,
         pending: y.pending,

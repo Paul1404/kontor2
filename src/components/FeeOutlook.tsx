@@ -165,10 +165,10 @@ export function FeeOutlook() {
       <dl className="my-4 grid grid-cols-2 gap-3 border-y py-3 text-sm lg:grid-cols-4">
         {(
           [
-            ["Als bezahlt gebucht", selected.paid],
+            ["Bezahlt", selected.paid],
+            ["Davon per SEPA eingezogen", selected.submitted],
             ["Offene Forderungen", selected.open],
             ["SEPA vorbereitet", selected.pending],
-            ["SEPA eingereicht", selected.submitted],
           ] as const
         ).map(([label, value]) => (
           <div key={label}>
@@ -183,8 +183,8 @@ export function FeeOutlook() {
         </p>
       )}
       <p className="text-xs text-muted-foreground">
-        Zahlungen umfassen auch manuelle Buchungen und Teilzahlungen. Eingereichte Lastschriften
-        sind kein bestätigter Geldeingang.
+        Eingezogene Beiträge zählen als bezahlt. Erfasste Rücklastschriften mindern den bezahlten
+        Betrag.
       </p>
       {compare ? (
         <div className="mt-4 text-sm">

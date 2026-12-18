@@ -392,7 +392,9 @@ den Vertragswechsel. Beide Anlagewege bleiben in einer Transaktion.
 `dashboard.feeOutlook` nutzt für Vorstand und Admin die schreibgeschützte
 Beitragsvorschau im selben Datenbankstand wie die Sollstellungen. Vergleiche
 folgen der Vertragsserie, nicht dem Zahler. Bei `eingezogen` enthält
-`paidAmount` bereits den Einzugsbetrag. Diese Beträge separat ausweisen.
+`paidAmount` bereits den Einzugsbetrag. Im Dashboard zählt er einmal als bezahlt.
+Für Rendant bleiben `paid` (übrige Zahlungen) und `submitted` (eingezogen)
+überschneidungsfrei. Vorbereitete Einzüge zählen nicht als bezahlt.
 Nur die Prognose darf Beiträge mit ungeklärtem Zahler als Schätzung ausweisen.
 Sie zählen nach Prüfung der Sollstellungen und Sperren zum Jahresbetrag,
 aber nie als abrechenbar. Beitragslauf und Mahnwesen bleiben strikt.

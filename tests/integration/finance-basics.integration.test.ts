@@ -395,7 +395,21 @@ describe.skipIf(!onTestDb)("basic finance regressions (integration)", () => {
           status: "eingezogen",
         })
         .returning();
-      expect(await outlook()).toMatchObject({ billed: 6025, planned: 0, submitted: 6025, paid: 0 });
+      expect(await outlook()).toMatchObject({
+        billed: 6025,
+        planned: 0,
+        submitted: 6025,
+        paid: 6025,
+      });
+      expect(revenueSnapshot(await feeOutlook(db(), 2026)).years.at(-1)).toMatchObject({
+        paid: 0,
+        submitted: 6025,
+      });
+      await db()
+        .update(sollStellungenTable)
+        .set({ status: "pending", paidAmount: "0", openAmount: "60.25" })
+        .where(eq(sollStellungenTable.id, posting!.id));
+      expect(await outlook()).toMatchObject({ pending: 6025, paid: 0, submitted: 0, open: 0 });
       await db()
         .update(sollStellungenTable)
         .set({ status: "returned", paidAmount: "0", openAmount: "60.25" })
