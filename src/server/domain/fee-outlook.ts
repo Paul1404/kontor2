@@ -105,10 +105,11 @@ export async function feeOutlook(
           const amount = cents(p.amount);
           add(p, amount);
           billed += amount;
-          if (p.status === "eingezogen") submitted += amount;
-          else if (p.status === "pending") pending += amount;
+          if (p.status === "pending") pending += amount;
           else {
-            paid += cents(p.paid);
+            const paidCents = cents(p.paid);
+            paid += paidCents;
+            if (p.status === "eingezogen") submitted += paidCents;
             open += cents(p.open);
             if (p.status === "returned") returned += cents(p.open);
           }
