@@ -11,6 +11,7 @@ import { membersTable } from "~/server/db/schema/members";
 import { organizationSettingsTable } from "~/server/db/schema/organization-settings";
 import { relationshipsTable } from "~/server/db/schema/relationships";
 import { feeOutlook } from "~/server/domain/fee-outlook";
+import { revenueSnapshot } from "~/server/domain/rendant";
 import type { AppContext } from "~/server/orpc/context";
 import { appRouter } from "~/server/orpc/router";
 
@@ -132,6 +133,42 @@ describe.skipIf(!onTestDb)("basic finance regressions (integration)", () => {
     await expect(
       call(appRouter.dashboard.feeOutlook, undefined, { context }),
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
+  it("keeps potential catch-up invoices out of the annual baseline after collection", async () => {
+    const [run] = await db()
+      .insert(feeRunsTable)
+      .values({
+        billingYear: YEAR,
+        kind: "regular",
+        status: "submitted",
+        itemCount: 1,
+        falligkeitsdatum: "2020-01-01",
+      })
+      .returning();
+    try {
+      const result = await feeOutlook(db(), YEAR);
+      expect(result.years.at(-2)).toMatchObject({
+        settled: true,
+        planned: 6000,
+        total: 0,
+        groups: [],
+      });
+      expect(result.years.at(-1)).toMatchObject({ settled: false, total: 6000, added: 6000 });
+      const snapshot = revenueSnapshot(result);
+      expect(snapshot.years.at(-2)).toEqual({
+        year: YEAR,
+        billed: 0,
+        paid: 0,
+        submitted: 0,
+        open: 0,
+        pending: 0,
+        forecast: null,
+        estimated: 0,
+      });
+      expect(snapshot.years.at(-1)?.forecast).toBe(6000);
+    } finally {
+      await db().delete(feeRunsTable).where(eq(feeRunsTable.id, run!.id));
+    }
   });
   it("commits an invoice-only run, refuses a partial cancellation, then excludes the cancelled posting from finance reports", async () => {
     const preview = await call(

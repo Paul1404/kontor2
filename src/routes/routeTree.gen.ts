@@ -28,6 +28,7 @@ import { Route as AntragStatusRouteImport } from './antrag/status'
 import { Route as ApiHealthRouteImport } from './api/health'
 import { Route as ApiLiveRouteImport } from './api/live'
 import { Route as ApiMcpRouteImport } from './api/mcp'
+import { Route as ApiRendantRouteImport } from './api/rendant'
 import { Route as AppIndexRouteImport } from './app/index'
 import { Route as AppArchiveRouteImport } from './app/archive'
 import { Route as AppAuditRouteImport } from './app/audit'
@@ -187,6 +188,11 @@ const ApiLiveRoute = ApiLiveRouteImport.update({
 const ApiMcpRoute = ApiMcpRouteImport.update({
   id: '/api/mcp',
   path: '/api/mcp',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiRendantRoute = ApiRendantRouteImport.update({
+  id: '/api/rendant',
+  path: '/api/rendant',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AppIndexRoute = AppIndexRouteImport.update({
@@ -550,6 +556,7 @@ export interface FileRoutesByFullPath {
   '/api/health': typeof ApiHealthRoute
   '/api/live': typeof ApiLiveRoute
   '/api/mcp': typeof ApiMcpRoute
+  '/api/rendant': typeof ApiRendantRoute
   '/app/archive': typeof AppArchiveRoute
   '/app/audit': typeof AppAuditRoute
   '/app/datenqualitaet': typeof AppDatenqualitaetRoute
@@ -632,6 +639,7 @@ export interface FileRoutesByTo {
   '/api/health': typeof ApiHealthRoute
   '/api/live': typeof ApiLiveRoute
   '/api/mcp': typeof ApiMcpRoute
+  '/api/rendant': typeof ApiRendantRoute
   '/app/archive': typeof AppArchiveRoute
   '/app/audit': typeof AppAuditRoute
   '/app/datenqualitaet': typeof AppDatenqualitaetRoute
@@ -719,6 +727,7 @@ export interface FileRoutesById {
   '/api/health': typeof ApiHealthRoute
   '/api/live': typeof ApiLiveRoute
   '/api/mcp': typeof ApiMcpRoute
+  '/api/rendant': typeof ApiRendantRoute
   '/app/archive': typeof AppArchiveRoute
   '/app/audit': typeof AppAuditRoute
   '/app/datenqualitaet': typeof AppDatenqualitaetRoute
@@ -807,6 +816,7 @@ export interface FileRouteTypes {
     | '/api/health'
     | '/api/live'
     | '/api/mcp'
+    | '/api/rendant'
     | '/app/archive'
     | '/app/audit'
     | '/app/datenqualitaet'
@@ -889,6 +899,7 @@ export interface FileRouteTypes {
     | '/api/health'
     | '/api/live'
     | '/api/mcp'
+    | '/api/rendant'
     | '/app/archive'
     | '/app/audit'
     | '/app/datenqualitaet'
@@ -975,6 +986,7 @@ export interface FileRouteTypes {
     | '/api/health'
     | '/api/live'
     | '/api/mcp'
+    | '/api/rendant'
     | '/app/archive'
     | '/app/audit'
     | '/app/datenqualitaet'
@@ -1060,6 +1072,7 @@ export interface RootRouteChildren {
   ApiHealthRoute: typeof ApiHealthRoute
   ApiLiveRoute: typeof ApiLiveRoute
   ApiMcpRoute: typeof ApiMcpRoute
+  ApiRendantRoute: typeof ApiRendantRoute
   InviteTokenRoute: typeof InviteTokenRoute
   ApiAttachmentsUploadIdRoute: typeof ApiAttachmentsUploadIdRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
@@ -1205,6 +1218,13 @@ declare module '@tanstack/react-router' {
       path: '/api/mcp'
       fullPath: '/api/mcp'
       preLoaderRoute: typeof ApiMcpRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/rendant': {
+      id: '/api/rendant'
+      path: '/api/rendant'
+      fullPath: '/api/rendant'
+      preLoaderRoute: typeof ApiRendantRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/app/': {
@@ -1839,6 +1859,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiHealthRoute: ApiHealthRoute,
   ApiLiveRoute: ApiLiveRoute,
   ApiMcpRoute: ApiMcpRoute,
+  ApiRendantRoute: ApiRendantRoute,
   InviteTokenRoute: InviteTokenRoute,
   ApiAttachmentsUploadIdRoute: ApiAttachmentsUploadIdRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,

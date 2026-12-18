@@ -41,6 +41,17 @@ export type Release = {
  */
 export const RELEASES: Release[] = [
   {
+    version: "6.6.0",
+    date: "2026-12-18",
+    changes: [
+      {
+        category: "feature",
+        description:
+          "Nach dem Jahreseinzug zeigt die Übersicht die abgerechneten Beiträge. Mögliche Nachberechnungen stehen separat. Rendant kann die Jahressummen des SVU abrufen.",
+      },
+    ],
+  },
+  {
     version: "6.5.1",
     date: "2026-12-17",
     changes: [

@@ -39,7 +39,7 @@ export function FeeOutlook() {
       .map((g) => ({ ...g, total: 0, count: 0 })),
   ];
   const max = Math.max(1, ...groups.map((g) => g.total));
-  const forecast = selected.year >= current;
+  const forecast = !selected.settled;
   const peak = Math.max(1, ...years.slice(-2).map((y) => y.total));
   return (
     <Card className="min-w-0 p-4 sm:p-6 tabular-nums" role="region" aria-label="Mitgliedsbeiträge">
@@ -73,7 +73,7 @@ export function FeeOutlook() {
               className="rounded-lg border p-3 text-left hover:bg-muted aria-pressed:border-brand aria-pressed:bg-brand/5"
             >
               <span className="text-sm">
-                {y.warning ? "Nur Soll" : "Prognose"} {y.year}
+                {y.settled ? "Abgerechnet" : y.warning ? "Nur Soll" : "Prognose"} {y.year}
               </span>
               <span className="flex flex-wrap items-baseline justify-between gap-x-3">
                 <strong className="text-xl sm:text-2xl">{money(y.total)}</strong>
@@ -85,18 +85,21 @@ export function FeeOutlook() {
               </span>
               <span className="mt-2 flex h-2 overflow-hidden rounded bg-muted" aria-hidden="true">
                 <span className="bg-brand" style={{ width: `${(100 * y.billed) / peak}%` }} />
-                <span className="bg-sky-500" style={{ width: `${(100 * y.planned) / peak}%` }} />
+                <span
+                  className="bg-sky-500"
+                  style={{ width: `${(y.settled ? 0 : 100 * y.planned) / peak}%` }}
+                />
                 <span
                   className="bg-amber-500"
-                  style={{ width: `${(100 * y.unresolvedAmount) / peak}%` }}
+                  style={{ width: `${(y.settled ? 0 : 100 * y.unresolvedAmount) / peak}%` }}
                 />
               </span>
-              {y.unresolvedCount > 0 && (
+              {!y.settled && y.unresolvedCount > 0 && (
                 <span className="text-xs">
                   Davon {money(y.unresolvedAmount)} mit ungeklärtem Zahler
                 </span>
               )}
-              {y.warning && <span className="text-xs">Prognose nicht verfügbar</span>}
+              {!y.settled && y.warning && <span className="text-xs">Prognose nicht verfügbar</span>}
             </button>
           );
         })}
@@ -113,7 +116,31 @@ export function FeeOutlook() {
           </span>
         )}
       </div>
-      {selected.unresolvedCount > 0 && (
+      {selected.settled &&
+        selected.year === current &&
+        !selected.warning &&
+        selected.planned + selected.unresolvedAmount > 0 && (
+          <details className="mt-3 rounded-md bg-muted/50 p-3 text-sm">
+            <summary className="cursor-pointer font-medium">
+              Mögliche Nachberechnungen: {money(selected.planned + selected.unresolvedAmount)}
+            </summary>
+            <p className="mt-2">
+              Nach dem Jahreseinzug bleiben {money(selected.planned)} laut Vorschau prüfbar.
+              Darunter können stornierte Beiträge sein. Diese Beträge sind weder im Jahresbetrag
+              noch in den offenen Forderungen enthalten.
+            </p>
+            {selected.unresolvedCount > 0 && (
+              <p>
+                Weitere {money(selected.unresolvedAmount)} haben einen{" "}
+                <Link to="/app/familien" className="underline">
+                  ungeklärten Zahler
+                </Link>
+                .
+              </p>
+            )}
+          </details>
+        )}
+      {forecast && selected.unresolvedCount > 0 && (
         <p className="mt-3 rounded-md bg-amber-500/10 p-3 text-sm">
           <span className="inline-block size-2.5 rounded-sm bg-amber-500" /> Die Prognose enthält{" "}
           {money(selected.unresolvedAmount)} für{" "}
@@ -224,8 +251,8 @@ export function FeeOutlook() {
         <summary className="cursor-pointer font-medium">Berechnung und Datenstand</summary>
         <div className="mt-2 space-y-2 text-muted-foreground">
           <p>
-            Vergangene Jahre zeigen nur erfasste Sollstellungen. Stornos zählen nicht. Für {current}{" "}
-            und {current + 1} kommt die Beitragsvorschau mit Fälligkeit am 31. Dezember hinzu. Bei
+            Nach dem Jahreseinzug und für vergangene Jahre zählt nur das gebuchte Soll ohne Stornos.
+            Bis zum Einzug und für das Folgejahr ergänzen wir die Vorschau zum 31. Dezember. Bei
             Tarifwechseln gilt der Vertrag an diesem Tag, sofern der Jahresbeitrag noch nicht
             gestellt wurde.
           </p>
