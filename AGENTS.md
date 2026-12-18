@@ -396,3 +396,8 @@ folgen der Vertragsserie, nicht dem Zahler. Bei `eingezogen` enthält
 Nur die Prognose darf Beiträge mit ungeklärtem Zahler als Schätzung ausweisen.
 Sie zählen nach Prüfung der Sollstellungen und Sperren zum Jahresbetrag,
 aber nie als abrechenbar. Beitragslauf und Mahnwesen bleiben strikt.
+
+Nach dem fälligen regulären Einzug gilt für Jahresbetrag und Vergleich nur
+das gebuchte Soll. Mögliche Nachberechnungen bleiben separat. Die Schnittstelle
+`/api/rendant` liefert nur Jahressummen in Cent für `svu.kontor2.com`.
+`SVU_REVENUE_KEY` ist ein eigener, mit Rendant geteilter Laufzeitschlüssel.

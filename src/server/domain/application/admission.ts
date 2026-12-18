@@ -16,6 +16,10 @@ export async function nextAdmissionSchedule(db: DBOrTx, at = new Date()) {
   const today = applicationFeeDay(at);
   const year = Number(today.slice(0, 4));
   if (!schedule || schedule.effectiveFrom !== `${year + 1}-01-01`) return null;
+  return (await hasAnnualCollection(db, year, today)) ? schedule : null;
+}
+
+export async function hasAnnualCollection(db: DBOrTx, year: number, today: string) {
   const [run] = await db
     .select({ id: feeRunsTable.id })
     .from(feeRunsTable)
@@ -29,7 +33,7 @@ export async function nextAdmissionSchedule(db: DBOrTx, at = new Date()) {
       ),
     )
     .limit(1);
-  return run ? schedule : null;
+  return Boolean(run);
 }
 
 export function feeReferenceDate(schedule: ApplicationFeeSchedule | null, at: Date) {

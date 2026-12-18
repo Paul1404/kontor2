@@ -1,10 +1,12 @@
 import { ORPCError } from "@orpc/server";
 import { and, between, eq, gt, min, ne } from "drizzle-orm";
+import { applicationFeeDay } from "~/lib/application-fee-schedule";
 import type { DB } from "~/server/db/client";
 import { memberNotDeleted } from "~/server/db/member-filters";
 import { contractsTable as contracts } from "~/server/db/schema/contracts";
 import { sollStellungenTable as postings } from "~/server/db/schema/fee-runs";
 import { membersTable } from "~/server/db/schema/members";
+import { hasAnnualCollection } from "~/server/domain/application/admission";
 import { amountStrToCents, buildFeeOutlookPreview } from "~/server/sepa/build-fee-run";
 
 const cents = (amount: string) => Number(amountStrToCents(amount));
@@ -19,6 +21,7 @@ export async function feeOutlook(
 ) {
   return db.transaction(
     async (tx) => {
+      const collected = await hasAnnualCollection(tx, current, applicationFeeDay(new Date()));
       const booked = await tx
         .select({
           year: postings.billingYear,
@@ -61,6 +64,7 @@ export async function feeOutlook(
       const years = [];
       let previous = new Map<string, { id: string; amount: number }>();
       for (let year = current - 8; year <= current + 1; year++) {
+        const settled = year < current || (year === current && collected);
         const groups = new Map<
           number,
           { art: number; name: string; count: number; total: number }
@@ -133,7 +137,7 @@ export async function feeOutlook(
                   amount -= cents(item.aufnahmegeb);
                 } else if (enrollment.has(item.contractId)) {
                   amount -= cents(item.aufnahmegeb);
-                } else enrollment.add(item.contractId);
+                } else if (!settled) enrollment.add(item.contractId);
               }
               if ("zahlerMemberId" in item) {
                 if (item.zahlerMemberId !== item.memberId) otherPayer++;
@@ -142,7 +146,7 @@ export async function feeOutlook(
                 unresolvedCount++;
                 unresolvedAmount += amount;
               }
-              add(item, amount);
+              if (!settled) add(item, amount);
             }
           } catch (error) {
             if (!(error instanceof ORPCError && error.code === "CONFLICT")) throw error;
@@ -175,7 +179,8 @@ export async function feeOutlook(
           uncertainFees,
           unresolvedCount,
           unresolvedAmount,
-          total: billed + planned + unresolvedAmount,
+          settled,
+          total: settled ? billed : billed + planned + unresolvedAmount,
           excluded,
           conflicts,
           otherPayer,
