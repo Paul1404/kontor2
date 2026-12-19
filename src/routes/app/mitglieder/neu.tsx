@@ -260,17 +260,6 @@ function NewMemberPage() {
                       className="h-10 rounded-md border border-input bg-background px-3 text-sm"
                     >
                       <option value="">Bitte wählen</option>
-                      {upcoming && (
-                        <optgroup label="Tarife ab Jahresbeginn">
-                          {feeTypes.data
-                            ?.filter((f) => upcoming.arts.includes(f.art))
-                            .map((f) => (
-                              <option key={f.art} value={f.art}>
-                                {f.bezeichnung ?? `Art ${f.art}`}
-                              </option>
-                            ))}
-                        </optgroup>
-                      )}
                       {feeTypes.data
                         ?.filter((f) => !upcoming?.arts.includes(f.art))
                         .map((f) => (

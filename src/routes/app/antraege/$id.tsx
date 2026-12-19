@@ -159,8 +159,7 @@ function AntragDetailPage() {
   const linkTo = personLinks.primary;
   const transition = dupes.data?.transition;
   const upcoming = dupes.data?.upcoming;
-  const selectedArt =
-    transition || upcoming?.art != null ? (dupes.data?.art ?? "") : art || dupes.data?.art || "";
+  const selectedArt = art || dupes.data?.art || "";
   const [declineReason, setDeclineReason] = useState("");
   const [msg, setMsg] = useState<string | null>(null);
   const selectedFeeType =
@@ -741,7 +740,7 @@ function AntragDetailPage() {
                   <span>Beitragsart</span>
                   <select
                     value={selectedArt}
-                    disabled={!!transition || upcoming?.art != null}
+                    disabled={!!dupes.data?.art && (!!transition || !!upcoming)}
                     onChange={(e) => setArt(e.target.value === "" ? "" : Number(e.target.value))}
                     className="h-10 rounded-md border border-input bg-background px-3 text-sm"
                   >
@@ -766,7 +765,7 @@ function AntragDetailPage() {
                     disabled={!!transition || !!upcoming}
                     value={
                       transition || upcoming
-                        ? formatDecimalInput(transition?.amount ?? upcoming?.amount)
+                        ? formatDecimalInput(a.jahresbeitrag ?? selectedFeeType?.betrag1)
                         : betrag
                     }
                     onChange={(e) => setBetrag(e.target.value)}
@@ -775,8 +774,9 @@ function AntragDetailPage() {
               </div>
               {upcoming && (
                 <p className="text-sm font-medium">
-                  Erster Jahresbeitrag ab {formatDate(upcoming.start)}:{" "}
-                  {formatCurrency(upcoming.amount)}. Für das laufende Jahr fällt kein Beitrag an.
+                  Beitragspflicht ab {formatDate(upcoming.start)}
+                  {upcoming.amount ? ` mit ${formatCurrency(upcoming.amount)} jährlich` : ""}. Für
+                  das laufende Jahr fällt kein Beitrag an.
                 </p>
               )}
               {transition && (

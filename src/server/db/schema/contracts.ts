@@ -21,6 +21,7 @@ export const contractsTable = pgTable(
   {
     id: uuid("id").primaryKey().defaultRandom(),
     seriesId: uuid("series_id"),
+    firstBillingYear: integer("first_billing_year"),
     memberId: uuid("member_id")
       .notNull()
       .references(() => membersTable.id, { onDelete: "cascade" }),

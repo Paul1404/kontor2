@@ -1,5 +1,5 @@
 import { and, eq, gt, lte } from "drizzle-orm";
-import { type ApplicationFeeSchedule, applicationFeeDay } from "~/lib/application-fee-schedule";
+import { applicationFeeDay } from "~/lib/application-fee-schedule";
 import type { DBOrTx } from "~/server/db/client";
 import { feeRunsTable } from "~/server/db/schema/fee-runs";
 import type { MembershipApplication } from "~/server/db/schema/membership-applications";
@@ -7,16 +7,10 @@ import { organizationSettingsTable } from "~/server/db/schema/organization-setti
 import { mitgliedschaftTypFor } from "./antragstyp";
 import { resolveApplicationFee } from "./resolve-fee";
 
-export async function nextAdmissionSchedule(db: DBOrTx, at = new Date()) {
-  const [org] = await db
-    .select({ schedule: organizationSettingsTable.applicationFeeSchedule })
-    .from(organizationSettingsTable)
-    .where(eq(organizationSettingsTable.id, 1));
-  const schedule = org?.schedule;
+export async function deferredBillingYear(db: DBOrTx, at = new Date()) {
   const today = applicationFeeDay(at);
   const year = Number(today.slice(0, 4));
-  if (!schedule || schedule.effectiveFrom !== `${year + 1}-01-01`) return null;
-  return (await hasAnnualCollection(db, year, today)) ? schedule : null;
+  return (await hasAnnualCollection(db, year, today)) ? year + 1 : null;
 }
 
 export async function hasAnnualCollection(db: DBOrTx, year: number, today: string) {
@@ -36,14 +30,21 @@ export async function hasAnnualCollection(db: DBOrTx, year: number, today: strin
   return Boolean(run);
 }
 
-export function feeReferenceDate(schedule: ApplicationFeeSchedule | null, at: Date) {
-  return schedule ? new Date(schedule.effectiveFrom + "T00:00:00Z") : at;
-}
-
-export async function admissionQuote(db: DBOrTx, app: MembershipApplication) {
-  const schedule = await nextAdmissionSchedule(db);
-  if (!schedule) return null;
-  const start = feeReferenceDate(schedule, new Date());
+export async function admissionQuote(
+  db: DBOrTx,
+  app: Pick<MembershipApplication, "antragstyp" | "geburtsdatum" | "elternteilMitglied">,
+  at = new Date(),
+) {
+  const year = await deferredBillingYear(db, at);
+  if (!year) return null;
+  const start = new Date(Date.UTC(year, 0, 1));
+  const [org] = await db
+    .select({ schedule: organizationSettingsTable.applicationFeeSchedule })
+    .from(organizationSettingsTable)
+    .where(eq(organizationSettingsTable.id, 1));
+  const schedule = org?.schedule;
+  if (!schedule || schedule.effectiveFrom !== start.toISOString().slice(0, 10))
+    return { start, art: null, amount: null };
   const kategorie = mitgliedschaftTypFor(
     app.antragstyp,
     app.geburtsdatum,

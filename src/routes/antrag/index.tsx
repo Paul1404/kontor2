@@ -832,17 +832,20 @@ export function AntragForm() {
                 <Reveal open={age != null} collapsedClassName="-mt-4">
                   <FeeCard
                     tarif={tarifLabel}
-                    betrag={
-                      fee.data
-                        ? formatCurrency(fee.data.jahresbeitrag) +
-                          (fee.data.beitragsbeginn
-                            ? " ab " + formatDate(fee.data.beitragsbeginn)
-                            : "")
-                        : null
-                    }
+                    betrag={fee.data ? formatCurrency(fee.data.jahresbeitrag) : null}
                     isMinor={isMinor}
                     loading={fee.isLoading}
                   />
+                  {fee.data?.beitragsbeginn && (
+                    <p className="text-sm">
+                      Im Eintrittsjahr fällt kein Beitrag an. Ab{" "}
+                      {formatDate(fee.data.beitragsbeginn)}
+                      {fee.data.ersterBeitrag
+                        ? ` zahlen Sie ${formatCurrency(fee.data.ersterBeitrag)} jährlich`
+                        : " beginnt die Beitragspflicht"}
+                      .
+                    </p>
+                  )}
                 </Reveal>
               </CardContent>
             </Card>
@@ -1375,9 +1378,14 @@ export function AntragForm() {
                 <SummarySection title="Mitgliedschaft" onEdit={() => goTo(0)}>
                   <Row label="Tarif">{orEmpty(fee.data?.label)}</Row>
                   {fee.data?.beitragsbeginn && (
-                    <Row label="Beitragsbeginn">{formatDate(fee.data.beitragsbeginn)}</Row>
+                    <Row label="Beitragspflicht">
+                      {formatDate(fee.data.beitragsbeginn)}
+                      {fee.data.ersterBeitrag
+                        ? ` mit ${formatCurrency(fee.data.ersterBeitrag)} jährlich`
+                        : ""}
+                    </Row>
                   )}
-                  <Row label="Jahresbeitrag">
+                  <Row label="Aktueller Jahresbeitrag">
                     {fee.data ? formatCurrency(fee.data.jahresbeitrag) : EMPTY_VALUE}
                   </Row>
                 </SummarySection>
@@ -1934,7 +1942,7 @@ function SuccessScreen({
             {name ? <Row label="Name">{name}</Row> : null}
             {abteilungen.length ? <Row label="Abteilungen">{abteilungen.join(", ")}</Row> : null}
             {tarif ? <Row label="Tarif">{tarif}</Row> : null}
-            {jahresbeitrag ? <Row label="Jahresbeitrag">{jahresbeitrag}</Row> : null}
+            {jahresbeitrag ? <Row label="Aktueller Jahresbeitrag">{jahresbeitrag}</Row> : null}
           </div>
         </CardContent>
       </Card>

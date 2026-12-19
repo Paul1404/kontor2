@@ -60,11 +60,7 @@ import {
   organizationSettingsTable,
 } from "~/server/db/schema/organization-settings";
 import { sepaMandatesTable } from "~/server/db/schema/sepa";
-import {
-  admissionQuote,
-  feeReferenceDate,
-  nextAdmissionSchedule,
-} from "~/server/domain/application/admission";
+import { admissionQuote, deferredBillingYear } from "~/server/domain/application/admission";
 import {
   type Altersgrenzen,
   type Antragstyp,
@@ -688,6 +684,7 @@ async function linkApplicationPerson(
         betrag: opts.contract.betrag,
         sollstellung: opts.contract.sollstellung,
         vertragBegin: opts.contract.vertragBegin,
+        firstBillingYear: opts.contract.firstBillingYear,
         abwKontoInh: opts.contract.abwKontoInh ?? null,
         isDirectDebit: opts.contract.isDirectDebit ?? false,
       } as never)
@@ -1150,7 +1147,7 @@ export const applicationsRouter = {
    */
   publicSettings: publicProc.handler(async ({ context }) => {
     const [org] = await context.db.select().from(organizationSettingsTable).limit(1);
-    const feeDate = feeReferenceDate(await nextAdmissionSchedule(context.db), new Date());
+
     const abteilungen = await context.db
       .select({ id: abteilungenTable.id, name: abteilungenTable.name })
       .from(abteilungenTable)
@@ -1166,7 +1163,7 @@ export const applicationsRouter = {
       datenschutzUrl: org?.datenschutzUrl ?? null,
       satzungUrl: org?.satzungUrl ?? null,
       glaeubigerId: org?.glaeubigerId ?? null,
-      beitragsstaffel: org ? applicationFeeSettings(org, feeDate).staffel : null,
+      beitragsstaffel: org ? applicationFeeSettings(org).staffel : null,
       tenantPolicy: normalizeTenantPolicy(org?.tenantPolicy),
       abteilungen,
     };
@@ -1182,9 +1179,7 @@ export const applicationsRouter = {
       }),
     )
     .handler(async ({ context, input }) => {
-      const now = new Date();
-      const schedule = await nextAdmissionSchedule(context.db, now);
-      const at = feeReferenceDate(schedule, now);
+      const at = new Date();
       const dob = parseISODate(input.geburtsdatum);
       if (Number.isNaN(dob.getTime())) {
         throw new ORPCError("VALIDATION_FAILED", { message: "Ungültiges Geburtsdatum." });
@@ -1208,12 +1203,14 @@ export const applicationsRouter = {
         elternteilMitglied: input.elternteilMitglied,
         ...applicationFeeSettings(org, at),
       });
+      const upcoming = await admissionQuote(context.db, { ...input, geburtsdatum: dob }, at);
       return {
         kategorie,
         jahresbeitrag: fee.betrag,
         label: fee.label,
         art: fee.art,
-        beitragsbeginn: schedule?.effectiveFrom ?? null,
+        beitragsbeginn: upcoming?.start.toISOString().slice(0, 10) ?? null,
+        ersterBeitrag: upcoming?.amount ?? null,
       };
     }),
 
@@ -1315,7 +1312,7 @@ export const applicationsRouter = {
         links,
         unresolved,
         upcoming,
-        art: upcoming ? upcoming.art : (transition?.art ?? (await approvalTariff(context.db, app))),
+        art: await approvalTariff(context.db, app),
         transition: transition
           ? {
               date: transition.start.toISOString().slice(0, 10),
@@ -1434,11 +1431,12 @@ export const applicationsRouter = {
       hasPartner,
       familyPartnerRequired: tenantPolicy.familyPartnerRequired,
     });
-    const feeDate = feeReferenceDate(
-      await nextAdmissionSchedule(context.db, applicationAt),
+    const kategorie = mitgliedschaftTypFor(
+      antragstyp,
+      dob,
+      altersgrenzenOf(org, applicationAt),
       applicationAt,
     );
-    const kategorie = mitgliedschaftTypFor(antragstyp, dob, altersgrenzenOf(org, feeDate), feeDate);
 
     if (antragstyp === "kind") {
       const gv = validateNameMessage(
@@ -1535,7 +1533,7 @@ export const applicationsRouter = {
     const fee = await resolveApplicationFee(context.db, {
       kategorie,
       elternteilMitglied: input.elternteilMitglied,
-      ...applicationFeeSettings(org, feeDate),
+      ...applicationFeeSettings(org, applicationAt),
     });
     if (input.expectedAnnualFee != null && Number(input.expectedAnnualFee) !== Number(fee.betrag)) {
       throw new ORPCError("CONFLICT", {
@@ -2723,24 +2721,30 @@ export const applicationsRouter = {
             throw new ORPCError("CONFLICT", {
               message: "Beitragswechsel bitte neu laden und prüfen.",
             });
-          const upcoming = transition ? null : await admissionQuote(tx, app);
-          if (upcoming?.art != null && input.art != null && input.art !== upcoming.art)
-            throw new ORPCError("CONFLICT", {
-              message: "Beitrag hat sich geändert. Bitte den Antrag neu laden.",
-            });
-          const defaultArt = upcoming ? upcoming.art : await approvalTariff(tx, app);
+          const defaultArt = await approvalTariff(tx, app);
+          const firstBillingYear =
+            transition?.start.getUTCFullYear() ?? (await deferredBillingYear(tx));
           if (
-            !transition &&
+            firstBillingYear &&
+            defaultArt != null &&
+            input.art != null &&
+            input.art !== defaultArt
+          ) {
+            throw new ORPCError("CONFLICT", {
+              message: "Die Beitragsart hat sich geändert. Bitte den Antrag neu laden.",
+            });
+          }
+          if (
             input.art == null &&
             defaultArt == null &&
-            Number(app.jahresbeitrag) > 0
+            (transition || Number(app.jahresbeitrag) > 0)
           )
             throw new ORPCError("CONFLICT", {
-              message: "Bitte die Beitragsart für den vereinbarten Beitrag auswählen.",
+              message: "Bitte die aktuell gültige Beitragsart auswählen.",
             });
           const contract = await resolveApprovalContract(tx, {
-            art: transition?.art ?? input.art ?? defaultArt,
-            betrag: transition?.amount ?? upcoming?.amount ?? input.betrag,
+            art: input.art ?? defaultArt,
+            betrag: input.betrag,
             quotedArt: defaultArt,
             quotedBetrag: app.jahresbeitrag,
             abwKontoInh: selfPayerAbwKontoInh,
@@ -2760,9 +2764,9 @@ export const applicationsRouter = {
             );
           }
 
-          if (upcoming && contract) contract.vertragBegin = upcoming.start;
+          if (contract) contract.firstBillingYear = firstBillingYear;
           if (transition && contract) {
-            contract.vertragBegin = transition.start;
+            contract.applicationFeeRole = "familie";
             await endIndividualSuccessors(tx, transition, { id: actorId, email: actorEmail });
           }
           const primary = primaryMemberId

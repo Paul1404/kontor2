@@ -21,6 +21,7 @@ type Contract = {
   betrag: string | null;
   aufnahmegeb?: string | null;
   sollstellung?: string | null;
+  firstBillingYear?: number | null;
   vertragBegin: string | Date | null;
   vertragEnde: string | Date | null;
   gekuendAm: string | Date | null;
@@ -138,6 +139,11 @@ export function ContractsCard({
                       </td>
                       <td className="py-1 px-3 text-muted-foreground tabular-nums">
                         {formatDate(v.vertragBegin)}
+                        {v.firstBillingYear &&
+                        v.vertragBegin &&
+                        new Date(v.vertragBegin).getUTCFullYear() < v.firstBillingYear ? (
+                          <div className="text-xs">Beitragspflicht ab {v.firstBillingYear}</div>
+                        ) : null}
                       </td>
                       <td className="py-1 px-3 text-muted-foreground tabular-nums">
                         {formatDate(v.vertragEnde) || (v.gekuendAm ? formatDate(v.gekuendAm) : "")}

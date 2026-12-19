@@ -244,6 +244,10 @@ describe.skipIf(!onTestDb)("application links each person (integration)", () => 
       .set({ geburtsdatum: new Date("2018-05-06") })
       .where(eq(membersTable.id, child.id));
     const app = await application("transition");
+    await db()
+      .update(membershipApplicationsTable)
+      .set({ jahresbeitrag: "96", vorgeschlageneArt: 990101 })
+      .where(eq(membershipApplicationsTable.id, app.id));
     const [previous] = await db().select().from(org).where(eq(org.id, 1));
     const year = new Date().getUTCFullYear();
     const effectiveFrom = `${year + 1}-01-01`;
@@ -276,7 +280,10 @@ describe.skipIf(!onTestDb)("application links each person (integration)", () => 
         .onConflictDoUpdate({ target: org.id, set: { applicationFeeSchedule: schedule } });
       await db()
         .insert(feeTypesTable)
-        .values({ art: 990201, bezeichnung: "Familie", betrag1: "100" });
+        .values([
+          { art: 990101, bezeichnung: "Familie bisher", betrag1: "96" },
+          { art: 990201, bezeichnung: "Familie", betrag1: "100" },
+        ]);
       for (const row of [partner, child]) {
         const seriesId = randomUUID();
         const [old] = await db()
@@ -348,7 +355,12 @@ describe.skipIf(!onTestDb)("application links each person (integration)", () => 
         { memberId: result.memberId, art: 990201, zahlerMemberId: result.memberId },
       ]);
       expect(Number(next.candidates[0]?.amount)).toBe(100);
-      expect(rows).toHaveLength(5);
+      expect(rows).toHaveLength(6);
+      expect(rows.find((row) => row.art === 990101)).toMatchObject({
+        firstBillingYear: year + 1,
+        vertragEnde: new Date(effectiveFrom),
+        betrag: "96.00000000",
+      });
       expect(rows.filter((r) => !r.vertragEnde)).toMatchObject([
         { memberId: result.memberId, art: 990201, vertragBegin: new Date(effectiveFrom) },
       ]);
@@ -362,7 +374,9 @@ describe.skipIf(!onTestDb)("application links each person (integration)", () => 
           .set({ applicationFeeSchedule: previous.applicationFeeSchedule })
           .where(eq(org.id, 1));
       else await db().delete(org).where(eq(org.id, 1));
-      await db().delete(feeTypesTable).where(eq(feeTypesTable.art, 990201));
+      await db()
+        .delete(feeTypesTable)
+        .where(inArray(feeTypesTable.art, [990101, 990201]));
     }
   });
 
