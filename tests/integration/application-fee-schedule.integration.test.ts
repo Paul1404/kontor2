@@ -17,6 +17,7 @@ import { resolveApplicationFee } from "~/server/domain/application/resolve-fee";
 import { onboardMember } from "~/server/domain/member/onboard";
 import type { AppContext } from "~/server/orpc/context";
 import { appRouter } from "~/server/orpc/router";
+import { buildFeeOutlookPreview, buildFeeRunPreview } from "~/server/sepa/build-fee-run";
 
 vi.mock("~/server/s3/client", async (importOriginal) => ({
   ...(await importOriginal<typeof import("~/server/s3/client")>()),
@@ -137,7 +138,7 @@ describe.skipIf(!process.env.DATABASE_URL?.includes("svuwv_test"))(
           .beitragsstaffel?.erwachsener,
       ).toBe("60");
     });
-    it("quotes and creates only next year's contract after a submitted regular collection", async () => {
+    it("keeps the entry tariff but defers billing after the annual collection", async () => {
       vi.useFakeTimers({ toFake: ["Date"] });
       vi.setSystemTime(new Date("2026-12-17T12:00:00Z"));
       const [run] = await db()
@@ -182,8 +183,9 @@ describe.skipIf(!process.env.DATABASE_URL?.includes("svuwv_test"))(
           .set({ status: "submitted" })
           .where(eq(feeRunsTable.id, run!.id));
         expect(await quote()).toMatchObject({
-          jahresbeitrag: "60.00",
-          art: 940200,
+          jahresbeitrag: "54",
+          art: null,
+          ersterBeitrag: "60.00",
           beitragsbeginn: "2027-01-01",
         });
         const context = {
@@ -216,9 +218,30 @@ describe.skipIf(!process.env.DATABASE_URL?.includes("svuwv_test"))(
           .select()
           .from(contractsTable)
           .where(eq(contractsTable.memberId, result.memberId));
-        expect(rows).toMatchObject([
+        expect(rows.sort((a, b) => b.art - a.art)).toMatchObject([
+          {
+            art: 940202,
+            betrag: "54.00000000",
+            vertragEnde: new Date("2027-01-01"),
+            firstBillingYear: 2027,
+          },
           { art: 940200, betrag: "60.00000000", vertragBegin: new Date("2027-01-01") },
         ]);
+        const params = {
+          billingYear: 2026,
+          falligkeitsdatum: new Date("2026-12-29"),
+          memberIds: [result.memberId],
+        };
+        expect(await buildFeeRunPreview(db(), params)).toMatchObject({
+          candidates: [],
+          invoices: [],
+          excluded: [],
+        });
+        expect(await buildFeeOutlookPreview(db(), params)).toMatchObject({
+          candidates: [],
+          invoices: [],
+          unresolved: [],
+        });
         const [person] = await db()
           .select()
           .from(membersTable)

@@ -13,6 +13,7 @@ import { generateMemberNumber } from "~/server/domain/member-number";
 import { takeMemberSnapshot } from "~/server/snapshots/snapshot";
 
 export type OnboardContractValues = {
+  firstBillingYear?: number | null;
   applicationFeeRole?: AntragsRolle;
   art: number;
   artName: string | null;
@@ -157,6 +158,7 @@ export async function onboardMember(
         betrag: opts.contract.betrag,
         sollstellung: opts.contract.sollstellung ?? null,
         vertragBegin: opts.contract.vertragBegin,
+        firstBillingYear: opts.contract.firstBillingYear,
         abwKontoInh: opts.contract.abwKontoInh ?? null,
         isDirectDebit: opts.contract.isDirectDebit ?? false,
       } as never)

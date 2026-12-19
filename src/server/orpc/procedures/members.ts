@@ -2,6 +2,7 @@ import { ORPCError } from "@orpc/server";
 import { and, asc, count, desc, eq, ilike, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import * as v from "valibot";
 import { ABTEILUNG_NONE_FILTER } from "~/lib/abteilung-filter";
+import { APPLICATION_FEE_ROLE_KEYS, applicationFeeDay } from "~/lib/application-fee-schedule";
 import { appendAudit, diff } from "~/server/audit/log";
 import { lastFour } from "~/server/crypto/encrypt";
 import { escapeLike } from "~/server/db/like";
@@ -24,13 +25,13 @@ import { auditLogTable } from "~/server/db/schema/audit";
 import { contractsTable } from "~/server/db/schema/contracts";
 import { familienMitgliederTable } from "~/server/db/schema/familien";
 import { sollStellungenTable } from "~/server/db/schema/fee-runs";
-import { feeTypesTable } from "~/server/db/schema/fee-types";
+import { ANTRAGS_ROLLEN, feeTypesTable } from "~/server/db/schema/fee-types";
 import { memberCancellationsTable } from "~/server/db/schema/member-cancellations";
 import { membersTable } from "~/server/db/schema/members";
 import { organizationSettingsTable } from "~/server/db/schema/organization-settings";
 import { relationshipsTable } from "~/server/db/schema/relationships";
 import { sepaMandatesTable } from "~/server/db/schema/sepa";
-import { nextAdmissionSchedule } from "~/server/domain/application/admission";
+import { deferredBillingYear } from "~/server/domain/application/admission";
 import { executeAustritt } from "~/server/domain/austritt";
 import {
   deriveGeschlecht,
@@ -38,7 +39,7 @@ import {
   type MemberStatus,
   memberRef,
 } from "~/server/domain/member";
-import { onboardMember } from "~/server/domain/member/onboard";
+import { type OnboardContractValues, onboardMember } from "~/server/domain/member/onboard";
 import { generateMemberNumber } from "~/server/domain/member-number";
 import { assertCancellationAllowed } from "~/server/lib/cancellation-frist";
 import { planReactivateCascade, toIsoDay } from "~/server/lib/member-lifecycle";
@@ -603,6 +604,7 @@ export const membersRouter = {
               betrag: contractsTable.betrag,
               aufnahmegeb: contractsTable.aufnahmegeb,
               sollstellung: contractsTable.sollstellung,
+              firstBillingYear: contractsTable.firstBillingYear,
               vertragBegin: contractsTable.vertragBegin,
               vertragEnde: contractsTable.vertragEnde,
               gekuendAm: contractsTable.gekuendAm,
@@ -2002,10 +2004,18 @@ export const membersRouter = {
     }),
 
   admissionTerms: vorstandProc.handler(async ({ context }) => {
-    const schedule = await nextAdmissionSchedule(context.db);
-    return schedule
-      ? { start: schedule.effectiveFrom, arts: Object.values(schedule.feeTypes ?? {}) }
-      : null;
+    const year = await deferredBillingYear(context.db);
+    if (!year) return null;
+    const [org] = await context.db
+      .select({ schedule: organizationSettingsTable.applicationFeeSchedule })
+      .from(organizationSettingsTable)
+      .limit(1);
+    const start = `${year}-01-01`;
+    return {
+      start,
+      arts:
+        org?.schedule?.effectiveFrom === start ? Object.values(org.schedule.feeTypes ?? {}) : [],
+    };
   }),
 
   /**
@@ -2079,26 +2089,42 @@ export const membersRouter = {
 
       const result = await withUniqueRetry(() =>
         context.db.transaction(async (tx) => {
-          const schedule =
-            contract && !isKontakt && status === "aktiv" ? await nextAdmissionSchedule(tx) : null;
+          const initial: OnboardContractValues | null = contract ? { ...contract } : null;
           if (
-            schedule &&
-            contract &&
-            fallbackEintritt.slice(0, 4) ===
-              String(Number(schedule.effectiveFrom.slice(0, 4)) - 1) &&
-            (!contract.vertragBegin ||
-              contract.vertragBegin.toISOString().slice(0, 10) === fallbackEintritt)
+            initial &&
+            !isKontakt &&
+            status === "aktiv" &&
+            fallbackEintritt.slice(0, 4) === applicationFeeDay().slice(0, 4)
           ) {
+            initial.firstBillingYear = await deferredBillingYear(tx);
+            initial.vertragBegin ??= new Date(fallbackEintritt);
             const [tariff] = await tx
               .select()
               .from(feeTypesTable)
-              .where(eq(feeTypesTable.art, contract.art));
-            if (!tariff || tariff.nichAktiv === "J")
+              .where(eq(feeTypesTable.art, initial.art));
+            const [org] = await tx
+              .select({
+                staffel: organizationSettingsTable.beitragsstaffel,
+                schedule: organizationSettingsTable.applicationFeeSchedule,
+              })
+              .from(organizationSettingsTable)
+              .limit(1);
+            if (initial.firstBillingYear && (!tariff || tariff.nichAktiv === "J")) {
               throw new ORPCError("CONFLICT", {
                 message: "Bitte eine aktive Beitragsart auswählen.",
               });
-            contract.vertragBegin = new Date(schedule.effectiveFrom);
-            contract.betrag ??= tariff.betrag1;
+            }
+            if (tariff && org?.schedule && org.schedule.effectiveFrom > applicationFeeDay()) {
+              initial.betrag ??= tariff.betrag1;
+              const roles = ANTRAGS_ROLLEN.filter((role) =>
+                tariff.antragsRolle
+                  ? role === tariff.antragsRolle
+                  : org.staffel &&
+                    Number(org.staffel[APPLICATION_FEE_ROLE_KEYS[role]]) === Number(tariff.betrag1),
+              );
+              if (roles.length === 1 && Number(initial.betrag) === Number(tariff.betrag1))
+                initial.applicationFeeRole = roles[0];
+            }
           }
           return onboardMember(tx, {
             patch,
@@ -2106,7 +2132,7 @@ export const membersRouter = {
             status,
             abteilungen: input.abteilungen,
             fallbackEintritt,
-            contract,
+            contract: initial,
             sepa,
             actorId,
             actorEmail,

@@ -195,6 +195,10 @@ async function buildPreview(
         // Exclude soft-deleted members. The legacy Linear `geloscht` flag is
         // folded into the app's single `deletedAt`.
         memberNotDeleted(),
+        or(
+          isNull(contractsTable.firstBillingYear),
+          lte(contractsTable.firstBillingYear, billingYear),
+        ),
         // Targeted re-collection: restrict to the chosen billed members.
         memberIdFilter ? inArray(membersTable.id, memberIdFilter) : undefined,
         // Use Drizzle's typed operators (not raw `sql`) so the timestamp

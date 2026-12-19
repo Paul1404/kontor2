@@ -41,6 +41,17 @@ export type Release = {
  */
 export const RELEASES: Release[] = [
   {
+    version: "7.0.0",
+    date: "2026-12-19",
+    changes: [
+      {
+        category: "feature",
+        description:
+          "Bei Neuaufnahmen nach dem Jahreseinzug gilt ab Eintritt der aktuelle Tarif. Die Beitragspflicht beginnt erst im Folgejahr. Der Antrag zeigt den geplanten Jahresbeitrag separat.",
+      },
+    ],
+  },
+  {
     version: "6.6.1",
     date: "2026-12-18",
     changes: [

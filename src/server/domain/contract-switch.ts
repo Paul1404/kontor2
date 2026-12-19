@@ -109,6 +109,7 @@ export async function executeContractSwitch(
         abwKontoInh: p.old.abwKontoInh,
         seriesId: p.seriesId,
         vertragBegin: p.date,
+        firstBillingYear: p.old.firstBillingYear,
       })
       .returning({ id: contractsTable.id });
     const auditId = await appendAudit(tx, {
