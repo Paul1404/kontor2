@@ -9,6 +9,12 @@ import { BeitrittserklaerungDocument } from "~/server/pdf/templates/beitrittserk
 import { EhrungsurkundeDocument } from "~/server/pdf/templates/ehrungsurkunde";
 import { KulanzSonderkuendigungDocument } from "~/server/pdf/templates/kulanz-sonderkuendigung";
 import { MahnungDocument } from "~/server/pdf/templates/mahnung";
+import {
+  MemberReviewDocument,
+  reviewContact,
+  reviewIban,
+  reviewLogo,
+} from "~/server/pdf/templates/member-review";
 import { MitteilungDocument } from "~/server/pdf/templates/mitteilung";
 
 /**
@@ -345,5 +351,68 @@ describe("DIN 5008 letter templates", () => {
       club: beitrittClub,
     });
     await expectValidPdf(BeitrittserklaerungDocument({ model }));
+  });
+});
+
+describe("member review", () => {
+  const club = {
+    ...org,
+    logo: null,
+    anschriftLand: "DE",
+    mitgliedschaftEmail: "mitglied@example.org",
+    kontaktEmail: "verein@example.org",
+  };
+  it("prints only a four-character IBAN suffix and preserves leading zeros", () => {
+    expect(reviewIban("0042")).toBe("… 0042");
+    expect(reviewIban(org.vereinsIban)).toBe(reviewIban(null));
+  });
+  it("limits the SVU crest to SVU and never substitutes application branding", () => {
+    expect(reviewLogo("svu", null)).toContain("svu-wappen.png");
+    expect(reviewLogo("other", null)).toBeNull();
+    expect(reviewLogo("other", SIGNATURE_PNG)).toBe(SIGNATURE_PNG);
+  });
+  it("uses the membership mailbox and only complete return addresses", () => {
+    expect(reviewContact(club).email).toBe(club.mitgliedschaftEmail);
+    expect(reviewContact({ ...club, anschriftOrt: " ", mitgliedschaftEmail: " " })).toEqual({
+      postal: "",
+      email: club.kontaktEmail,
+    });
+  });
+  it("keeps missing and long entries on one page", async () => {
+    const member = {
+      vorname: "Jörg",
+      nachname: "Muster",
+      firma1: null,
+      strasse: null,
+      hausnummer: null,
+      adresszusatz: null,
+      plz: null,
+      ort: null,
+      land: null,
+      email: null,
+      telefon1: null,
+      telefon2: null,
+      iban1Last4: null,
+    };
+    for (const data of [
+      member,
+      {
+        ...member,
+        iban1Last4: "0042",
+        vorname: "Maximilian Alexander Johannes",
+        nachname: "Mustermann-Schönberger",
+        strasse: "Bürgermeister-Friedrich-Wilhelm-Musterstraße",
+        hausnummer: "12 a",
+        adresszusatz: "Hinterhaus, zweiter Stock links",
+        plz: "12345",
+        ort: "Neustadt an der Musterberger Weinstraße",
+        land: "DE",
+        email: "sehrlangerzusammenhaengendernameohnelueckenundmitvielenzeichen@example.org",
+      },
+    ]) {
+      expect(
+        await pdfPageCount(MemberReviewDocument({ member: data, club, tenantKey: "svu" })),
+      ).toBe(1);
+    }
   });
 });

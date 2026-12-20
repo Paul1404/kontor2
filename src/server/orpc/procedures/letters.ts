@@ -1,18 +1,21 @@
 import { ORPCError } from "@orpc/server";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, isNull } from "drizzle-orm";
 import * as v from "valibot";
 import { formatDate } from "~/lib/format";
 import { manualLetterOptionsSchema } from "~/lib/manual-letter";
-import { memberNotDeleted } from "~/server/db/member-filters";
+import { memberHasNumber, memberNotDeleted } from "~/server/db/member-filters";
 import { attachmentsTable } from "~/server/db/schema/attachments";
 import { cancellationLettersTable } from "~/server/db/schema/cancellations";
 import { emailLogTable } from "~/server/db/schema/email-log";
 import { membersTable } from "~/server/db/schema/members";
+import { organizationSettingsTable as org } from "~/server/db/schema/organization-settings";
 import { memberRef } from "~/server/domain/member";
 import { EMAIL_KIND } from "~/server/mail/email-log";
 import { paragraphsFromText } from "~/server/mail/layout";
 import { hasPostalAddress, notifyByPost, recipientLinesFor } from "~/server/mail/notify-by-post";
 import { authedProc, vorstandProc } from "~/server/orpc/base";
+import { renderPdfBase64 } from "~/server/pdf/renderer";
+import { MemberReviewDocument, reviewContact } from "~/server/pdf/templates/member-review";
 import { presignDownload } from "~/server/s3/client";
 
 /**
@@ -35,6 +38,61 @@ const Subject = v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(120));
 const Body = v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(20_000));
 
 export const lettersRouter = {
+  review: vorstandProc
+    .input(v.strictObject({ memberId: v.pipe(v.string(), v.uuid()) }))
+    .handler(async ({ context, input }) => {
+      const m = membersTable;
+      const [member] = await context.db
+        .select({
+          vorname: m.vorname,
+          nachname: m.nachname,
+          firma1: m.firma1,
+          strasse: m.strasse,
+          hausnummer: m.hausnummer,
+          adresszusatz: m.adresszusatz,
+          plz: m.plz,
+          ort: m.ort,
+          land: m.land,
+          email: m.email,
+          telefon1: m.telefon1,
+          telefon2: m.telefon2,
+          iban1Last4: m.iban1Last4,
+        })
+        .from(m)
+        .where(
+          and(
+            eq(m.id, input.memberId),
+            memberNotDeleted(),
+            memberHasNumber(),
+            isNull(m.verstorbenAm),
+          ),
+        )
+        .limit(1);
+      if (!member) throw new ORPCError("NOT_FOUND", { message: "Mitglied nicht gefunden." });
+      const [club] = await context.db
+        .select({
+          vereinsname: org.vereinsname,
+          logo: org.logo,
+          anschriftStrasse: org.anschriftStrasse,
+          anschriftPlz: org.anschriftPlz,
+          anschriftOrt: org.anschriftOrt,
+          anschriftLand: org.anschriftLand,
+          mitgliedschaftEmail: org.mitgliedschaftEmail,
+          kontaktEmail: org.kontaktEmail,
+        })
+        .from(org)
+        .limit(1);
+      const contact = club && reviewContact(club);
+      if (!club || (!contact?.postal && !contact?.email))
+        throw new ORPCError("PRECONDITION_FAILED", {
+          message:
+            "Bitte in den Vereinsdaten eine vollständige Postanschrift oder eine E-Mail-Adresse hinterlegen.",
+        });
+      const { base64 } = await renderPdfBase64(
+        MemberReviewDocument({ member, club, tenantKey: context.tenant.key }),
+      );
+      return { filename: "Pruefbogen-Mitgliedsdaten.pdf", base64 };
+    }),
   /**
    * Write one free-text letter to a member. The Serienbrief covers a whole
    * segment; this is the everyday case it never fitted, a single letter to a

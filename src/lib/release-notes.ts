@@ -41,6 +41,17 @@ export type Release = {
  */
 export const RELEASES: Release[] = [
   {
+    version: "7.1.0",
+    date: "2026-12-20",
+    changes: [
+      {
+        category: "feature",
+        description:
+          "Vorstand und Admin können in der Mitgliederakte einen Prüfbogen als PDF herunterladen. Das Mitglied kann seine Anschrift und Kontaktdaten prüfen und eine neue IBAN eintragen. Von der bisherigen IBAN sind nur die letzten vier Stellen sichtbar.",
+      },
+    ],
+  },
+  {
     version: "7.0.0",
     date: "2026-12-19",
     changes: [
