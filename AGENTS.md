@@ -361,9 +361,12 @@ credentials, production records and personal data from public issues and commits
 
 ## Production security gates
 
-Verified images are published only after successful GitHub workflows on `main`. Keep an always-running
-push workflow and do not cancel its main-branch runs. PR branch cleanup never
-justifies bypassing CI. Public repositories also enforce CodeQL results on main.
+PR CI builds one linux/amd64 OCI archive from the merge ref. Smoke and Trivy
+jobs load the same artifact by ID and verify the manifest and image config.
+The vertex job name records the PR, base, tree, digest and artifact ID. Rerun
+all jobs together for a new attempt. PR jobs have no publication permissions.
+Keep the current publisher active until Fleet verifies PR evidence independently.
+Do not cancel in-flight main releases during the transition. Public repositories also enforce CodeQL results on main.
 Container security builds the production image and scans OS and library packages.
 Retain the complete report. Fixable HIGH/CRITICAL findings block delivery;
 findings without a listed fixed package for the current distribution remain visible and require explicit review. Do not add
