@@ -1,10 +1,7 @@
 name: CI
 
 on:
-  push:
-    branches: [main]
   pull_request:
-  workflow_dispatch:
 
 permissions:
   contents: read
@@ -134,10 +131,8 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
-            test "$(git rev-parse HEAD^1)" = "$BASE"
-            test "$(git rev-parse HEAD^2)" = "$HEAD_SHA"
-          fi
+          test "$(git rev-parse HEAD^1)" = "$BASE"
+          test "$(git rev-parse HEAD^2)" = "$HEAD_SHA"
           echo "tree=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
       - id: build
@@ -225,7 +220,7 @@ jobs:
 
   image-security:
     name: Production image vulnerability scan
-    if: always() && github.event_name == 'pull_request'
+    if: always()
     needs: candidate
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -266,7 +261,6 @@ jobs:
           if-no-files-found: error
 
   evidence:
-    if: github.event_name == 'pull_request'
     needs: [verify, integration, candidate, docker, image-security]
     name: vertex/${{ github.event.number }}/${{ github.event.pull_request.base.sha }}/${{ needs.candidate.outputs.tree }}/${{ needs.candidate.outputs.digest }}/${{ needs.candidate.outputs.artifact }}
     runs-on: ubuntu-24.04
