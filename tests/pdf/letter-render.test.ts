@@ -12,6 +12,7 @@ import { MahnungDocument } from "~/server/pdf/templates/mahnung";
 import {
   MemberReviewDocument,
   reviewContact,
+  reviewCountry,
   reviewIban,
   reviewLogo,
 } from "~/server/pdf/templates/member-review";
@@ -362,6 +363,18 @@ describe("member review", () => {
     mitgliedschaftEmail: "mitglied@example.org",
     kontaktEmail: "verein@example.org",
   };
+  it.each([
+    ["1", null, "Deutschland"],
+    [" DE ", null, "Deutschland"],
+    ["Deutschland", null, "Deutschland"],
+    ["2", "Österreich", "Österreich"],
+    [" 3 ", "Schweiz", "Schweiz"],
+    [" Portugal ", "Portugal", "Portugal"],
+    [null, null, ""],
+    ["  ", null, ""],
+  ])("formats country %j for the envelope and table", (value, envelope, table) => {
+    expect(reviewCountry(value)).toEqual({ envelope, table });
+  });
   it("prints only a four-character IBAN suffix and preserves leading zeros", () => {
     expect(reviewIban("0042")).toBe("… 0042");
     expect(reviewIban(org.vereinsIban)).toBe(reviewIban(null));

@@ -1,5 +1,6 @@
 import { resolve } from "node:path";
 import { Document, Text, View } from "@react-pdf/renderer";
+import { formatLand } from "~/lib/country";
 import { EMPTY_VALUE, formatDate } from "~/lib/format";
 import type { membersTable } from "~/server/db/schema/members";
 import type { organizationSettingsTable } from "~/server/db/schema/organization-settings";
@@ -40,6 +41,12 @@ function join(parts: (string | null)[], separator = " ") {
     .map((part) => part?.trim())
     .filter(Boolean)
     .join(separator);
+}
+
+export function reviewCountry(value: Member["land"]) {
+  const name = formatLand(value);
+  const domestic = /^(DE|Deutschland)$/i.test(name);
+  return { envelope: domestic ? null : name || null, table: domestic ? "Deutschland" : name };
 }
 
 export function reviewContact(club: Club) {
@@ -95,19 +102,16 @@ export function MemberReviewDocument({
   const name = join([m.vorname, m.nachname]) || join([m.firma1]);
   const street = join([m.strasse, m.hausnummer]);
   const city = join([m.plz, m.ort]);
-  const address = [
-    name,
-    m.adresszusatz?.trim(),
-    street,
-    city,
-    m.land === "DE" ? null : m.land?.trim(),
-  ].filter((line): line is string => Boolean(line));
+  const country = reviewCountry(m.land);
+  const address = [name, m.adresszusatz?.trim(), street, city, country.envelope].filter(
+    (line): line is string => Boolean(line),
+  );
   // Keep unusually long addresses out of the fixed envelope window. The table prints them in full.
   const fitsWindow = address.reduce((n, line) => n + Math.ceil(line.length / 35), 0) <= 6;
   const rows = [
     ["Name", name],
     ["Straße und Hausnummer", join([street, m.adresszusatz], ", ")],
-    ["PLZ, Ort und Land", join([city, m.land], ", ")],
+    ["PLZ, Ort und Land", join([city, country.table], ", ")],
     ["E-Mail", reviewEmail(m.email)],
     ["Telefon", m.telefon1?.trim()],
     ["Mobil", m.telefon2?.trim()],

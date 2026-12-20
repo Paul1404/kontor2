@@ -41,6 +41,17 @@ export type Release = {
  */
 export const RELEASES: Release[] = [
   {
+    version: "7.1.1",
+    date: "2026-12-20",
+    changes: [
+      {
+        category: "fix",
+        description:
+          "Der Prüfbogen zeigt Ländernamen statt Ländercodes an. Bei deutschen Anschriften entfällt das Land im Adressfeld.",
+      },
+    ],
+  },
+  {
     version: "7.1.0",
     date: "2026-12-20",
     changes: [
