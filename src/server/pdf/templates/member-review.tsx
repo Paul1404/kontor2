@@ -20,6 +20,7 @@ type Member = Pick<
   | "land"
   | "email"
   | "telefon1"
+  | "iban1Last4"
   | "telefon2"
 >;
 type Club = Pick<
@@ -70,6 +71,10 @@ function reviewEmail(value: string | null) {
 const ink = "#14223d";
 const rule = { borderBottomWidth: 0.6, borderColor: "#8491a2" };
 const title = "Bitte prüfen Sie Ihre Mitgliedsdaten";
+
+export function reviewIban(last4: string | null) {
+  return last4 && /^[A-Z0-9]{4}$/i.test(last4) ? `… ${last4}` : EMPTY_VALUE;
+}
 
 export function reviewLogo(tenantKey: string, configured: Club["logo"]) {
   return tenantKey === "svu"
@@ -140,7 +145,7 @@ export function MemberReviewDocument({
           ))}
         </View>
         {rows.map(([label, value]) => (
-          <View key={label} wrap={false} style={{ ...rule, flexDirection: "row", minHeight: 37 }}>
+          <View key={label} wrap={false} style={{ ...rule, flexDirection: "row", minHeight: 36 }}>
             <View
               style={{
                 width: "50%",
@@ -158,12 +163,30 @@ export function MemberReviewDocument({
             </View>
           </View>
         ))}
-        <View wrap={false} style={{ marginTop: 12 }}>
+        <View wrap={false} style={{ ...rule, flexDirection: "row", minHeight: 39 }}>
+          <View
+            style={{
+              width: "24%",
+              paddingHorizontal: 6,
+              paddingVertical: 3,
+              borderRightWidth: 0.5,
+              borderColor: "#8491a2",
+              backgroundColor: "#f2f5f8",
+            }}
+          >
+            <Text style={{ fontSize: 8, color: "#455569" }}>IBAN (letzte Stellen)</Text>
+            <Text>{pdfText(reviewIban(m.iban1Last4))}</Text>
+          </View>
+          <Text style={{ fontSize: 8, color: "#455569", paddingHorizontal: 6, paddingVertical: 3 }}>
+            Bei Änderung bitte die neue IBAN vollständig eintragen
+          </Text>
+        </View>
+        <View wrap={false} style={{ marginTop: 9 }}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 7 }}>
             <View style={{ width: 12, height: 12, borderWidth: 1, borderColor: ink }} />
             <Text>Alle Angaben sind vollständig und richtig.</Text>
           </View>
-          <Text style={{ marginTop: 12, color: ink }}>Weitere Änderungen</Text>
+          <Text style={{ marginTop: 8, color: ink }}>Weitere Änderungen</Text>
           <View style={{ ...rule, height: 21 }} />
           <View style={{ ...rule, height: 24 }} />
           <View style={{ flexDirection: "row", gap: 24, marginTop: 36, fontSize: 9 }}>
@@ -173,7 +196,7 @@ export function MemberReviewDocument({
               </Text>
             ))}
           </View>
-          <Text hyphenationCallback={(word) => [word]} style={{ marginTop: 14, fontSize: 9 }}>
+          <Text hyphenationCallback={(word) => [word]} style={{ marginTop: 10, fontSize: 9 }}>
             Bitte senden Sie den unterschriebenen Bogen{postal ? " per Post an" : ""}
             {postal ? ` ${pdfText(postal)}` : ""}
             {email ? `${postal ? " oder" : ""} als Scan an ${pdfText(email)}` : ""} zurück.

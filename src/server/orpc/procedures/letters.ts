@@ -56,6 +56,7 @@ export const lettersRouter = {
           email: m.email,
           telefon1: m.telefon1,
           telefon2: m.telefon2,
+          iban1Last4: m.iban1Last4,
         })
         .from(m)
         .where(

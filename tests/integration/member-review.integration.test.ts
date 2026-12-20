@@ -10,7 +10,7 @@ import { lettersRouter } from "~/server/orpc/procedures/letters";
 import * as template from "~/server/pdf/templates/member-review";
 
 it.skipIf(!process.env.DATABASE_URL?.includes("svuwv_test"))(
-  "restricts the review to one member and contact fields in the request database",
+  "restricts the review to one member, contact fields and IBAN suffix in the request database",
   async () => {
     const rollback = new Error("rollback fixture");
     const render = vi.spyOn(template, "MemberReviewDocument");
@@ -26,6 +26,8 @@ it.skipIf(!process.env.DATABASE_URL?.includes("svuwv_test"))(
                 vorname: "Jana",
                 nachname: "Muster",
                 vertreterName: "Privat",
+                iban1: "DE89370400440532013000",
+                iban1Last4: "3000",
               },
               { adrNr: 9800124, vorname: "Anderer Kontakt" },
             ])
@@ -76,6 +78,7 @@ it.skipIf(!process.env.DATABASE_URL?.includes("svuwv_test"))(
             email: null,
             telefon1: null,
             telefon2: null,
+            iban1Last4: "3000",
           });
           await tx
             .update(membersTable)

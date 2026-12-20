@@ -47,7 +47,7 @@ export const RELEASES: Release[] = [
       {
         category: "feature",
         description:
-          "Vorstand und Admin können in der Mitgliederakte einen Prüfbogen als PDF herunterladen. Das Mitglied kann seine Anschrift und Kontaktdaten auf Papier bestätigen oder korrigieren.",
+          "Vorstand und Admin können in der Mitgliederakte einen Prüfbogen als PDF herunterladen. Das Mitglied kann seine Anschrift und Kontaktdaten prüfen und eine neue IBAN eintragen. Von der bisherigen IBAN sind nur die letzten vier Stellen sichtbar.",
       },
     ],
   },

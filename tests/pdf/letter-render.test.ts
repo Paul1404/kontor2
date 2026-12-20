@@ -12,6 +12,7 @@ import { MahnungDocument } from "~/server/pdf/templates/mahnung";
 import {
   MemberReviewDocument,
   reviewContact,
+  reviewIban,
   reviewLogo,
 } from "~/server/pdf/templates/member-review";
 import { MitteilungDocument } from "~/server/pdf/templates/mitteilung";
@@ -361,6 +362,10 @@ describe("member review", () => {
     mitgliedschaftEmail: "mitglied@example.org",
     kontaktEmail: "verein@example.org",
   };
+  it("prints only a four-character IBAN suffix and preserves leading zeros", () => {
+    expect(reviewIban("0042")).toBe("… 0042");
+    expect(reviewIban(org.vereinsIban)).toBe(reviewIban(null));
+  });
   it("limits the SVU crest to SVU and never substitutes application branding", () => {
     expect(reviewLogo("svu", null)).toContain("svu-wappen.png");
     expect(reviewLogo("other", null)).toBeNull();
@@ -387,11 +392,13 @@ describe("member review", () => {
       email: null,
       telefon1: null,
       telefon2: null,
+      iban1Last4: null,
     };
     for (const data of [
       member,
       {
         ...member,
+        iban1Last4: "0042",
         vorname: "Maximilian Alexander Johannes",
         nachname: "Mustermann-Schönberger",
         strasse: "Bürgermeister-Friedrich-Wilhelm-Musterstraße",
