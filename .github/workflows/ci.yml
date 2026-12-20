@@ -196,7 +196,8 @@ jobs:
           skopeo inspect --raw "$archive" > "$RUNNER_TEMP/manifest.json"
           test "sha256:$(sha256sum "$RUNNER_TEMP/manifest.json" | cut -d' ' -f1)" = "$EXPECTED"
           config=$(jq -er '.config.digest' "$RUNNER_TEMP/manifest.json")
-          docker load --input "$RUNNER_TEMP/candidate.tar"
+          # Classic Docker runners need a Docker archive at the daemon boundary.
+          skopeo copy "$archive" docker-daemon:kontor2:ci
           test "$(docker image inspect --format '{{.Id}}' kontor2:ci)" = "$config"
       - name: Exercise production image readiness
         run: |
