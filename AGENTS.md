@@ -119,6 +119,9 @@ Docker image runs on Vertex through Fleet.
 - Every outbound email uses the shared `renderMail` / `sendBrandedMail` design.
   Persist the returned `bodyText`, `bodyHtml`, `messageId` and attachment names
   in `email_log`; do not rebuild a shorter archive body beside the sent one.
+- `letters.review` renders a single member's contact details directly from
+  the tenant database. Keep explicit field projections. Never resolve a payer
+  or guardian, allocate a document number or log a delivery for this download.
 - Manual letters (`letters.create`, `BriefDialog`) accept per-letter sender,
   function, contact, return-address, date and signature-space overrides through
   `manualLetterOptionsSchema`. These never update organization settings.

@@ -114,6 +114,15 @@ function MemberDetailPage() {
       }),
   });
 
+  const review = useMutation({
+    mutationFn: async (memberId: string) => {
+      const document = await orpc.letters.review({ memberId });
+      triggerDocumentDownload(document);
+    },
+    onError: (err) =>
+      toast.error("Prüfbogen konnte nicht erstellt werden", { description: err.message }),
+  });
+
   const reactivate = useMutation({
     mutationFn: (memberId: string) => orpc.members.reactivate({ memberId }),
     onSuccess: async () => {
@@ -346,6 +355,17 @@ function MemberDetailPage() {
           {canEdit ? (
             <Button variant="outline" size="sm" onClick={() => setBriefOpen(true)}>
               <PenLine className="size-4" /> Brief
+            </Button>
+          ) : null}
+          {canEdit && member.memberNo && !member.verstorbenAm ? (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={review.isPending}
+              onClick={() => review.mutate(member.id)}
+            >
+              <FileText className="size-4" />{" "}
+              {review.isPending ? "Prüfbogen wird erstellt…" : "Prüfbogen (PDF)"}
             </Button>
           ) : null}
           {canEdit && member.memberNo && !member.verstorbenAm ? (
