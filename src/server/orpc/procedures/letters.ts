@@ -1,9 +1,10 @@
 import { ORPCError } from "@orpc/server";
-import { and, desc, eq, isNull } from "drizzle-orm";
+import { and, desc, eq, gt, isNull, lte, or } from "drizzle-orm";
 import * as v from "valibot";
-import { formatDate } from "~/lib/format";
+import { berlinDay, formatDate } from "~/lib/format";
 import { manualLetterOptionsSchema } from "~/lib/manual-letter";
 import { memberHasNumber, memberNotDeleted } from "~/server/db/member-filters";
+import { abteilungenTable, memberAbteilungenTable } from "~/server/db/schema/abteilungen";
 import { attachmentsTable } from "~/server/db/schema/attachments";
 import { cancellationLettersTable } from "~/server/db/schema/cancellations";
 import { emailLogTable } from "~/server/db/schema/email-log";
@@ -88,8 +89,30 @@ export const lettersRouter = {
           message:
             "Bitte in den Vereinsdaten eine vollständige Postanschrift oder eine E-Mail-Adresse hinterlegen.",
         });
+      const asOf = berlinDay();
+      const a = abteilungenTable;
+      const ma = memberAbteilungenTable;
+      const departments = await context.db
+        .selectDistinct({ name: a.name })
+        .from(ma)
+        .innerJoin(a, eq(a.id, ma.abteilungId))
+        .where(
+          and(
+            eq(ma.memberId, input.memberId),
+            eq(a.inaktiv, false),
+            lte(ma.eintrittsdatum, asOf),
+            or(isNull(ma.austrittsdatum), gt(ma.austrittsdatum, asOf)),
+          ),
+        )
+        .orderBy(a.name);
       const { base64 } = await renderPdfBase64(
-        MemberReviewDocument({ member, club, tenantKey: context.tenant.key }),
+        MemberReviewDocument({
+          member,
+          club,
+          tenantKey: context.tenant.key,
+          asOf,
+          departments: departments.map(({ name }) => name),
+        }),
       );
       return { filename: "Pruefbogen-Mitgliedsdaten.pdf", base64 };
     }),

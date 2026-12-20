@@ -41,9 +41,14 @@ export type Release = {
  */
 export const RELEASES: Release[] = [
   {
-    version: "7.1.1",
+    version: "7.2.0",
     date: "2026-12-20",
     changes: [
+      {
+        category: "feature",
+        description:
+          "Auf dem Prüfbogen stehen jetzt auch die aktuellen Abteilungen. Mitglieder können fehlende Abteilungen ergänzen oder Änderungen eintragen.",
+      },
       {
         category: "fix",
         description:

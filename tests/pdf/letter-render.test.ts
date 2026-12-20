@@ -391,22 +391,45 @@ describe("member review", () => {
       email: club.kontaktEmail,
     });
   });
+  const member = {
+    vorname: "Jörg",
+    nachname: "Muster",
+    firma1: null,
+    strasse: null,
+    hausnummer: null,
+    adresszusatz: null,
+    plz: null,
+    ort: null,
+    land: null,
+    email: null,
+    telefon1: null,
+    telefon2: null,
+    iban1Last4: null,
+  };
+  function review(
+    memberData: Parameters<typeof MemberReviewDocument>[0]["member"],
+    departments: string[],
+  ) {
+    return MemberReviewDocument({
+      member: memberData,
+      club,
+      tenantKey: "svu",
+      asOf: "2026-12-20",
+      departments,
+    });
+  }
+  it("leaves space for corrections and paginates large department lists", async () => {
+    expect(await pdfPageCount(review(member, ["Fußball", "Tennis", "Turnen"]))).toBe(1);
+    expect(
+      await pdfPageCount(
+        review(
+          member,
+          Array.from({ length: 60 }, (_, i) => `Sport ${i} ${"W".repeat(65)}`),
+        ),
+      ),
+    ).toBeGreaterThan(2);
+  });
   it("keeps missing and long entries on one page", async () => {
-    const member = {
-      vorname: "Jörg",
-      nachname: "Muster",
-      firma1: null,
-      strasse: null,
-      hausnummer: null,
-      adresszusatz: null,
-      plz: null,
-      ort: null,
-      land: null,
-      email: null,
-      telefon1: null,
-      telefon2: null,
-      iban1Last4: null,
-    };
     for (const data of [
       member,
       {
@@ -423,9 +446,7 @@ describe("member review", () => {
         email: "sehrlangerzusammenhaengendernameohnelueckenundmitvielenzeichen@example.org",
       },
     ]) {
-      expect(
-        await pdfPageCount(MemberReviewDocument({ member: data, club, tenantKey: "svu" })),
-      ).toBe(1);
+      expect(await pdfPageCount(review(data, []))).toBe(1);
     }
   });
 });

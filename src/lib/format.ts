@@ -40,6 +40,10 @@ export function telHref(value: string | null | undefined): string | null {
 // regardless of the user's browser locale.
 const TZ = "Europe/Berlin";
 
+export function berlinDay(at = new Date()): string {
+  return new Intl.DateTimeFormat("sv-SE", { timeZone: TZ }).format(at);
+}
+
 export function formatDate(value: Date | string | null | undefined): string {
   if (!value) return "";
   const d = typeof value === "string" ? new Date(value) : value;

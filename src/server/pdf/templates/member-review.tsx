@@ -75,6 +75,15 @@ function reviewEmail(value: string | null) {
     .join("\n");
 }
 
+// Keep even unbroken names within the left column. The list can flow across pages.
+function reviewDepartments(names: string[]) {
+  return names
+    .map((name) =>
+      name.trim().replace(/\S{23,}/gu, (word) => word.match(/.{1,22}/gu)?.join("\n") ?? word),
+    )
+    .join("\n");
+}
+
 const ink = "#14223d";
 const rule = { borderBottomWidth: 0.6, borderColor: "#8491a2" };
 const title = "Bitte prüfen Sie Ihre Mitgliedsdaten";
@@ -91,10 +100,14 @@ export function reviewLogo(tenantKey: string, configured: Club["logo"]) {
 
 export function MemberReviewDocument({
   member: m,
+  departments,
+  asOf,
   club,
   tenantKey,
 }: {
   member: Member;
+  departments: string[];
+  asOf: string;
   club: Club;
   tenantKey: string;
 }) {
@@ -115,6 +128,7 @@ export function MemberReviewDocument({
     ["E-Mail", reviewEmail(m.email)],
     ["Telefon", m.telefon1?.trim()],
     ["Mobil", m.telefon2?.trim()],
+    ["Abteilungen", reviewDepartments(departments), true],
   ] as const;
   return (
     <Document title={title} author={club.vereinsname} creator="Kontor²">
@@ -124,14 +138,14 @@ export function MemberReviewDocument({
         returnLine={postal || club.vereinsname}
         recipientLines={fitsWindow ? address : []}
         recipientNote={fitsWindow ? undefined : "Anschrift siehe unten"}
-        infoRows={[{ label: "Stand", value: formatDate(new Date()) }]}
+        infoRows={[{ label: "Stand", value: formatDate(asOf) }]}
         subject={title}
         footerText="Mitgliedsdaten"
         bodyStartMm={fitsWindow ? 88 : 73}
       >
-        <Text style={{ marginBottom: 10 }}>
-          Bitte tragen Sie Änderungen und fehlende Angaben rechts ein. Falls alle Angaben stimmen,
-          kreuzen Sie das Kästchen unter der Tabelle an.
+        <Text style={{ marginBottom: 6 }}>
+          Bitte tragen Sie Änderungen und Ergänzungen rechts ein oder bestätigen Sie die Angaben
+          unten.
         </Text>
         <View
           style={{
@@ -148,8 +162,12 @@ export function MemberReviewDocument({
             </Text>
           ))}
         </View>
-        {rows.map(([label, value]) => (
-          <View key={label} wrap={false} style={{ ...rule, flexDirection: "row", minHeight: 36 }}>
+        {rows.map(([label, value, multiline = false]) => (
+          <View
+            key={label}
+            wrap={multiline}
+            style={{ ...rule, flexDirection: "row", minHeight: multiline ? 52 : 33 }}
+          >
             <View
               style={{
                 width: "50%",
@@ -191,9 +209,8 @@ export function MemberReviewDocument({
             <Text>Alle Angaben sind vollständig und richtig.</Text>
           </View>
           <Text style={{ marginTop: 8, color: ink }}>Weitere Änderungen</Text>
-          <View style={{ ...rule, height: 21 }} />
-          <View style={{ ...rule, height: 24 }} />
-          <View style={{ flexDirection: "row", gap: 24, marginTop: 36, fontSize: 9 }}>
+          <View style={{ ...rule, height: 18 }} />
+          <View style={{ flexDirection: "row", gap: 24, marginTop: 28, fontSize: 9 }}>
             {["Datum", "Unterschrift"].map((label, i) => (
               <Text key={label} style={{ flexGrow: i + 1, borderTopWidth: 0.7, paddingTop: 3 }}>
                 {label}

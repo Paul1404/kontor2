@@ -1,4 +1,5 @@
 import * as v from "valibot";
+import { berlinDay } from "~/lib/format";
 import type { AntragsRolle } from "~/server/db/schema/fee-types";
 import type { Beitragsstaffel } from "~/server/db/schema/organization-settings";
 import type { Altersgrenzen } from "~/server/domain/application/antragstyp";
@@ -46,15 +47,8 @@ export const ApplicationFeeScheduleInput = v.object({
 export type ApplicationFeeSchedule = v.InferOutput<typeof ApplicationFeeScheduleInput>;
 export type ApplicationFeeTypeMap = Partial<Record<AntragsRolle, number>>;
 
-/** Calendar day in the club's timezone, independent of server/browser timezone. */
-export function applicationFeeDay(at = new Date()): string {
-  return new Intl.DateTimeFormat("sv-SE", {
-    timeZone: "Europe/Berlin",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(at);
-}
+export const applicationFeeDay = berlinDay;
+
 export function applicationFeeSettings(
   org: {
     beitragsstaffel: Beitragsstaffel | null;
