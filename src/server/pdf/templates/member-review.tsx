@@ -1,5 +1,6 @@
 import { resolve } from "node:path";
 import { Document, Text, View } from "@react-pdf/renderer";
+import { formatLand } from "~/lib/country";
 import { EMPTY_VALUE, formatDate } from "~/lib/format";
 import type { membersTable } from "~/server/db/schema/members";
 import type { organizationSettingsTable } from "~/server/db/schema/organization-settings";
@@ -42,6 +43,12 @@ function join(parts: (string | null)[], separator = " ") {
     .join(separator);
 }
 
+export function reviewCountry(value: Member["land"]) {
+  const name = formatLand(value);
+  const domestic = /^(DE|Deutschland)$/i.test(name);
+  return { envelope: domestic ? null : name || null, table: domestic ? "Deutschland" : name };
+}
+
 export function reviewContact(club: Club) {
   const postal =
     club.anschriftStrasse?.trim() && club.anschriftPlz?.trim() && club.anschriftOrt?.trim()
@@ -68,6 +75,15 @@ function reviewEmail(value: string | null) {
     .join("\n");
 }
 
+// Keep even unbroken names within the left column. The list can flow across pages.
+function reviewDepartments(names: string[]) {
+  return names
+    .map((name) =>
+      name.trim().replace(/\S{23,}/gu, (word) => word.match(/.{1,22}/gu)?.join("\n") ?? word),
+    )
+    .join("\n");
+}
+
 const ink = "#14223d";
 const rule = { borderBottomWidth: 0.6, borderColor: "#8491a2" };
 const title = "Bitte prüfen Sie Ihre Mitgliedsdaten";
@@ -84,10 +100,14 @@ export function reviewLogo(tenantKey: string, configured: Club["logo"]) {
 
 export function MemberReviewDocument({
   member: m,
+  departments,
+  asOf,
   club,
   tenantKey,
 }: {
   member: Member;
+  departments: string[];
+  asOf: string;
   club: Club;
   tenantKey: string;
 }) {
@@ -95,22 +115,20 @@ export function MemberReviewDocument({
   const name = join([m.vorname, m.nachname]) || join([m.firma1]);
   const street = join([m.strasse, m.hausnummer]);
   const city = join([m.plz, m.ort]);
-  const address = [
-    name,
-    m.adresszusatz?.trim(),
-    street,
-    city,
-    m.land === "DE" ? null : m.land?.trim(),
-  ].filter((line): line is string => Boolean(line));
+  const country = reviewCountry(m.land);
+  const address = [name, m.adresszusatz?.trim(), street, city, country.envelope].filter(
+    (line): line is string => Boolean(line),
+  );
   // Keep unusually long addresses out of the fixed envelope window. The table prints them in full.
   const fitsWindow = address.reduce((n, line) => n + Math.ceil(line.length / 35), 0) <= 6;
   const rows = [
     ["Name", name],
     ["Straße und Hausnummer", join([street, m.adresszusatz], ", ")],
-    ["PLZ, Ort und Land", join([city, m.land], ", ")],
+    ["PLZ, Ort und Land", join([city, country.table], ", ")],
     ["E-Mail", reviewEmail(m.email)],
     ["Telefon", m.telefon1?.trim()],
     ["Mobil", m.telefon2?.trim()],
+    ["Abteilungen", reviewDepartments(departments), true],
   ] as const;
   return (
     <Document title={title} author={club.vereinsname} creator="Kontor²">
@@ -120,14 +138,14 @@ export function MemberReviewDocument({
         returnLine={postal || club.vereinsname}
         recipientLines={fitsWindow ? address : []}
         recipientNote={fitsWindow ? undefined : "Anschrift siehe unten"}
-        infoRows={[{ label: "Stand", value: formatDate(new Date()) }]}
+        infoRows={[{ label: "Stand", value: formatDate(asOf) }]}
         subject={title}
         footerText="Mitgliedsdaten"
         bodyStartMm={fitsWindow ? 88 : 73}
       >
-        <Text style={{ marginBottom: 10 }}>
-          Bitte tragen Sie Änderungen und fehlende Angaben rechts ein. Falls alle Angaben stimmen,
-          kreuzen Sie das Kästchen unter der Tabelle an.
+        <Text style={{ marginBottom: 6 }}>
+          Bitte tragen Sie Änderungen und Ergänzungen rechts ein oder bestätigen Sie die Angaben
+          unten.
         </Text>
         <View
           style={{
@@ -144,8 +162,12 @@ export function MemberReviewDocument({
             </Text>
           ))}
         </View>
-        {rows.map(([label, value]) => (
-          <View key={label} wrap={false} style={{ ...rule, flexDirection: "row", minHeight: 36 }}>
+        {rows.map(([label, value, multiline = false]) => (
+          <View
+            key={label}
+            wrap={multiline}
+            style={{ ...rule, flexDirection: "row", minHeight: multiline ? 52 : 33 }}
+          >
             <View
               style={{
                 width: "50%",
@@ -187,9 +209,8 @@ export function MemberReviewDocument({
             <Text>Alle Angaben sind vollständig und richtig.</Text>
           </View>
           <Text style={{ marginTop: 8, color: ink }}>Weitere Änderungen</Text>
-          <View style={{ ...rule, height: 21 }} />
-          <View style={{ ...rule, height: 24 }} />
-          <View style={{ flexDirection: "row", gap: 24, marginTop: 36, fontSize: 9 }}>
+          <View style={{ ...rule, height: 18 }} />
+          <View style={{ flexDirection: "row", gap: 24, marginTop: 28, fontSize: 9 }}>
             {["Datum", "Unterschrift"].map((label, i) => (
               <Text key={label} style={{ flexGrow: i + 1, borderTopWidth: 0.7, paddingTop: 3 }}>
                 {label}

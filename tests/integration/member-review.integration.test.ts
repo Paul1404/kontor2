@@ -3,6 +3,7 @@ import { eq } from "drizzle-orm";
 import { expect, it, vi } from "vitest";
 import type { Session } from "~/server/auth/auth";
 import { type DB, db } from "~/server/db/client";
+import { abteilungenTable, memberAbteilungenTable } from "~/server/db/schema/abteilungen";
 import { membersTable } from "~/server/db/schema/members";
 import { organizationSettingsTable } from "~/server/db/schema/organization-settings";
 import type { AppContext } from "~/server/orpc/context";
@@ -62,7 +63,40 @@ it.skipIf(!process.env.DATABASE_URL?.includes("svuwv_test"))(
             vereinsIbanLast4: "0000",
             vereinsBic: "test",
           });
+          vi.setSystemTime(new Date("2026-12-19T23:15:00Z"));
+          const today = "2026-12-20";
+          const yesterday = "2026-12-19";
+          const tomorrow = "2026-12-21";
+          const fixtures = [
+            { name: "Turnen", start: today },
+            { name: "Ballspiel", start: yesterday, end: tomorrow },
+            { name: "Beendet", start: yesterday, end: today },
+            { name: "Zukunft", start: tomorrow },
+            { name: "Inaktiv", start: yesterday, inactive: true },
+            { name: "Fremd", start: yesterday, memberId: contact.id },
+          ];
+          for (const fixture of fixtures) {
+            const [group] = await tx
+              .insert(abteilungenTable)
+              .values({
+                name: `Test ${fixture.name}`,
+                slug: crypto.randomUUID(),
+                inaktiv: fixture.inactive ?? false,
+              })
+              .returning({ id: abteilungenTable.id });
+            if (!group) throw new Error("Missing department fixture");
+            await tx.insert(memberAbteilungenTable).values({
+              abteilungId: group.id,
+              memberId: fixture.memberId ?? member.id,
+              eintrittsdatum: fixture.start,
+              austrittsdatum: fixture.end ?? null,
+            });
+          }
           const pdf = await download(member.id);
+          expect(render.mock.calls[0]?.[0]).toMatchObject({
+            asOf: "2026-12-20",
+            departments: ["Test Ballspiel", "Test Turnen"],
+          });
           expect(Buffer.from(pdf.base64, "base64").subarray(0, 5).toString()).toBe("%PDF-");
           expect(render).toHaveBeenCalledTimes(1);
           expect(render.mock.calls[0]?.[0].member).toEqual({
@@ -89,6 +123,7 @@ it.skipIf(!process.env.DATABASE_URL?.includes("svuwv_test"))(
         }),
       ).rejects.toBe(rollback);
     } finally {
+      vi.useRealTimers();
       render.mockRestore();
     }
   },
