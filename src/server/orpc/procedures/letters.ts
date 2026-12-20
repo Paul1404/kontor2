@@ -87,7 +87,9 @@ export const lettersRouter = {
           message:
             "Bitte in den Vereinsdaten eine vollständige Postanschrift oder eine E-Mail-Adresse hinterlegen.",
         });
-      const { base64 } = await renderPdfBase64(MemberReviewDocument({ member, club }));
+      const { base64 } = await renderPdfBase64(
+        MemberReviewDocument({ member, club, tenantKey: context.tenant.key }),
+      );
       return { filename: "Pruefbogen-Mitgliedsdaten.pdf", base64 };
     }),
   /**

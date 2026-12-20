@@ -9,7 +9,11 @@ import { BeitrittserklaerungDocument } from "~/server/pdf/templates/beitrittserk
 import { EhrungsurkundeDocument } from "~/server/pdf/templates/ehrungsurkunde";
 import { KulanzSonderkuendigungDocument } from "~/server/pdf/templates/kulanz-sonderkuendigung";
 import { MahnungDocument } from "~/server/pdf/templates/mahnung";
-import { MemberReviewDocument, reviewContact } from "~/server/pdf/templates/member-review";
+import {
+  MemberReviewDocument,
+  reviewContact,
+  reviewLogo,
+} from "~/server/pdf/templates/member-review";
 import { MitteilungDocument } from "~/server/pdf/templates/mitteilung";
 
 /**
@@ -357,6 +361,11 @@ describe("member review", () => {
     mitgliedschaftEmail: "mitglied@example.org",
     kontaktEmail: "verein@example.org",
   };
+  it("limits the SVU crest to SVU and never substitutes application branding", () => {
+    expect(reviewLogo("svu", null)).toContain("svu-wappen.png");
+    expect(reviewLogo("other", null)).toBeNull();
+    expect(reviewLogo("other", SIGNATURE_PNG)).toBe(SIGNATURE_PNG);
+  });
   it("uses the membership mailbox and only complete return addresses", () => {
     expect(reviewContact(club).email).toBe(club.mitgliedschaftEmail);
     expect(reviewContact({ ...club, anschriftOrt: " ", mitgliedschaftEmail: " " })).toEqual({
@@ -394,7 +403,9 @@ describe("member review", () => {
         email: "sehrlangerzusammenhaengendernameohnelueckenundmitvielenzeichen@example.org",
       },
     ]) {
-      expect(await pdfPageCount(MemberReviewDocument({ member: data, club }))).toBe(1);
+      expect(
+        await pdfPageCount(MemberReviewDocument({ member: data, club, tenantKey: "svu" })),
+      ).toBe(1);
     }
   });
 });

@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import { Document, Text, View } from "@react-pdf/renderer";
 import { EMPTY_VALUE, formatDate } from "~/lib/format";
 import type { membersTable } from "~/server/db/schema/members";
@@ -70,7 +71,21 @@ const ink = "#14223d";
 const rule = { borderBottomWidth: 0.6, borderColor: "#8491a2" };
 const title = "Bitte prüfen Sie Ihre Mitgliedsdaten";
 
-export function MemberReviewDocument({ member: m, club }: { member: Member; club: Club }) {
+export function reviewLogo(tenantKey: string, configured: Club["logo"]) {
+  return tenantKey === "svu"
+    ? resolve("public", "urkunde", "svu-wappen.png")
+    : resolveClubLogo(configured, () => null);
+}
+
+export function MemberReviewDocument({
+  member: m,
+  club,
+  tenantKey,
+}: {
+  member: Member;
+  club: Club;
+  tenantKey: string;
+}) {
   const { postal, email } = reviewContact(club);
   const name = join([m.vorname, m.nachname]) || join([m.firma1]);
   const street = join([m.strasse, m.hausnummer]);
@@ -96,7 +111,7 @@ export function MemberReviewDocument({ member: m, club }: { member: Member; club
     <Document title={title} author={club.vereinsname} creator="Kontor²">
       <LetterPage
         orgName={club.vereinsname}
-        logoDataUri={resolveClubLogo(club.logo)}
+        logoDataUri={reviewLogo(tenantKey, club.logo)}
         returnLine={postal || club.vereinsname}
         recipientLines={fitsWindow ? address : []}
         recipientNote={fitsWindow ? undefined : "Anschrift siehe unten"}

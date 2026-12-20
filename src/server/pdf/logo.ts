@@ -38,7 +38,10 @@ export function clubLogoDataUri(): string | null {
  * werden eingebettet -- @react-pdf's `<Image>` kann kein SVG, ein als SVG
  * hochgeladenes Logo würde das PDF sprengen; in dem Fall gilt das Standardlogo.
  */
-export function resolveClubLogo(configured: string | null | undefined): string | null {
+export function resolveClubLogo(
+  configured: string | null | undefined,
+  fallback: () => string | null = clubLogoDataUri,
+): string | null {
   if (configured && /^data:image\/(png|jpe?g);/i.test(configured)) return configured;
-  return clubLogoDataUri();
+  return fallback();
 }
