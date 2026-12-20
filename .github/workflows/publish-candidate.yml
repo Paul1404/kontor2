@@ -1,0 +1,84 @@
+name: Publish tested image
+on:
+  pull_request:
+    branches: [main]
+    types: [closed]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  publish:
+    if: >-
+      github.repository == 'Paul1404/kontor2' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.pull_request.merged && github.event.pull_request.head.repo.full_name == github.repository))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+      packages: write
+    steps:
+      # No source checkout, PR scripts, image execution or shared caches.
+      - name: Resolve the passed merge-tree candidate
+        id: evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ github.event.pull_request.number }}
+          MERGED: ${{ github.event.pull_request.merge_commit_sha }}
+        run: |
+          set -euo pipefail
+          api() { gh api "repos/$GITHUB_REPOSITORY/$1"; }
+          api commits/main > main.json
+          sha=$(jq -er .sha main.json)
+          test "$sha" = "${MERGED:-$GITHUB_SHA}"
+          tree=$(jq -er .commit.tree.sha main.json)
+          base=$(jq -er '.parents[0].sha' main.json)
+          api "commits/$sha/pulls?per_page=100" | jq -e --arg sha "$sha" --arg base "$base" '
+            map(select(.merged_at and .merge_commit_sha == $sha and .base.ref == "main" and
+              .base.sha == $base and .base.repo.full_name == env.GITHUB_REPOSITORY and
+              .head.repo.full_name == env.GITHUB_REPOSITORY)) | select(length == 1) | .[0]' > pr.json
+          pr=$(jq -er .number pr.json)
+          test "$pr" = "${NUMBER:-$pr}"
+          head=$(jq -er .head.sha pr.json)
+          test "$(api "commits/$head" | jq -er .commit.tree.sha)" = "$tree"
+          api "actions/workflows/ci.yml/runs?event=pull_request&head_sha=$head&per_page=1" |
+            jq -e --arg head "$head" --arg merged "$(jq -er .merged_at pr.json)" '
+              .workflow_runs[0] | select(.head_sha == $head and .event == "pull_request" and
+                .head_repository.full_name == env.GITHUB_REPOSITORY and .path == ".github/workflows/ci.yml" and
+                .updated_at <= $merged and .status == "completed" and .conclusion == "success")' > run.json
+          run=$(jq -er .id run.json)
+          attempt=$(jq -er .run_attempt run.json)
+          api "actions/runs/$run/attempts/$attempt/jobs?per_page=100" |
+            jq -er --arg prefix "vertex/$pr/$base/$tree/" '
+              select(.total_count == 6 and (.jobs|length) == 6 and
+                all(.jobs[]; .conclusion == "success" and .status == "completed")) |
+              [.jobs[].name | select(startswith($prefix)) | ltrimstr($prefix)] |
+              select(length == 1) | .[0] | select(test("^sha256:[0-9a-f]{64}/[1-9][0-9]*$"))' > receipt
+          IFS=/ read -r digest artifact < receipt
+          api "actions/artifacts/$artifact" | jq -e --argjson run "$run" --arg head "$head" \
+            --arg name "candidate-$attempt" '(.expired == false and .name == $name and
+            .workflow_run.id == $run and .workflow_run.head_sha == $head)' >/dev/null
+          printf 'run=%s\nartifact=%s\ndigest=%s\nsha=%s\n' "$run" "$artifact" "$digest" "$sha" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.evidence.outputs.run }}
+          artifact-ids: ${{ steps.evidence.outputs.artifact }}
+          merge-multiple: true
+          path: candidate
+      - name: Copy the checked OCI manifest without rebuilding
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED: ${{ steps.evidence.outputs.digest }}
+          MERGE_SHA: ${{ steps.evidence.outputs.sha }}
+        run: |
+          set -euo pipefail
+          archive=oci-archive:candidate/candidate.tar
+          test "sha256:$(skopeo inspect --raw "$archive" | sha256sum | cut -d' ' -f1)" = "$EXPECTED"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$MERGE_SHA"
+          printf '%s' "$GH_TOKEN" | skopeo login --username "$GITHUB_ACTOR" --password-stdin ghcr.io
+          skopeo copy --preserve-digests --digestfile published "$archive" "docker://ghcr.io/paul1404/kontor2:sha-$MERGE_SHA"
+          test "$(cat published)" = "$EXPECTED"

@@ -1,6 +1,6 @@
 # Repository guidance
 
-> Production runs on Vertex RKE2 via Fleet, with PostgreSQL and Redis on Longhorn and private S3-compatible object storage in Garage. The source image is published to GHCR after main CI and security scanning. Railway-specific material is historical.
+> Production runs on Vertex RKE2 via Fleet, with PostgreSQL and Redis on Longhorn and private S3-compatible object storage in Garage. The source image is verified in PR CI and copied to GHCR after merge. Railway-specific material is historical.
 
 `AGENTS.md` is the canonical instruction file for Kontor2. Claude Code loads it
 through `CLAUDE.md`. These repository-specific rules supplement the agent's
@@ -361,9 +361,16 @@ credentials, production records and personal data from public issues and commits
 
 ## Production security gates
 
-Verified images are published only after successful GitHub workflows on `main`. Keep an always-running
-push workflow and do not cancel its main-branch runs. PR branch cleanup never
-justifies bypassing CI. Public repositories also enforce CodeQL results on main.
+PR CI builds one linux/amd64 OCI archive from the merge ref. Smoke and Trivy
+jobs load the same artifact by ID and verify the manifest and image config.
+The vertex job name records the PR, base, tree, digest and artifact ID. Rerun
+all jobs together for a new attempt. PR jobs have no publication permissions.
+Only merged same-repository PRs may publish. Review fork contributions on a
+same-repository branch. The publisher copies the exact OCI digest without
+executing the candidate. A manual dispatch on main retries publication within
+seven days. Fleet independently verifies the CI workflow blob, so stage its
+new blob in vertex-fleet before merging CI edits. Keep strict PR protection,
+CodeQL rules and scheduled scans. Do not add a main push build.
 Container security builds the production image and scans OS and library packages.
 Retain the complete report. Fixable HIGH/CRITICAL findings block delivery;
 findings without a listed fixed package for the current distribution remain visible and require explicit review. Do not add
