@@ -41,6 +41,16 @@ export type Release = {
  */
 export const RELEASES: Release[] = [
   {
+    version: "7.2.1",
+    date: "2026-12-27",
+    changes: [
+      {
+        category: "internal",
+        description: "Sicherheitsupdates für die E-Mail-Verarbeitung und den MCP-Server.",
+      },
+    ],
+  },
+  {
     version: "7.2.0",
     date: "2026-12-20",
     changes: [
