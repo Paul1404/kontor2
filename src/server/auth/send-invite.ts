@@ -4,8 +4,6 @@ import { smtpConfigTable } from "~/server/db/schema/settings";
 import { loadMailOrganization } from "~/server/mail/branding";
 import { type MailDocument, renderMail } from "~/server/mail/layout";
 
-let cachedTransport: { signature: string; transporter: Transporter } | undefined;
-
 export type SmtpDispatchConfig = {
   host: string;
   port: number;
@@ -54,6 +52,10 @@ export async function loadSmtpConfig(db: DB = primaryDb()): Promise<SmtpDispatch
 
 function buildTransporter(cfg: SmtpDispatchConfig): Transporter {
   return nodemailer.createTransport({
+    connectionTimeout: 5000,
+    greetingTimeout: 5000,
+    socketTimeout: 15000,
+    dnsTimeout: 5000,
     host: cfg.host,
     port: cfg.port,
     secure: cfg.secure,
@@ -70,22 +72,6 @@ function buildTransporter(cfg: SmtpDispatchConfig): Transporter {
   });
 }
 
-function transporterFor(cfg: SmtpDispatchConfig): Transporter {
-  const sig = JSON.stringify({
-    h: cfg.host,
-    p: cfg.port,
-    s: cfg.secure,
-    rt: cfg.requireTls,
-    ai: cfg.allowInvalidCerts,
-    u: cfg.username,
-    pw: cfg.password ? "set" : "unset",
-  });
-  if (cachedTransport && cachedTransport.signature === sig) return cachedTransport.transporter;
-  const t = buildTransporter(cfg);
-  cachedTransport = { signature: sig, transporter: t };
-  return t;
-}
-
 /** Strip the angle brackets so a stored id matches what a bounce report quotes. */
 export function normalizeMessageId(value: string | null | undefined): string | null {
   const trimmed = value?.trim() ?? "";
@@ -98,7 +84,7 @@ export function mailFrom(cfg: SmtpDispatchConfig): string {
 }
 
 /**
- * Shared sender for ad-hoc mail. Reuses the cached transporter and the
+ * Shared sender for ad-hoc mail. Uses the tenant’s current credentials and the
  * configured From. Returns null when SMTP is unconfigured so callers can
  * surface a friendly precondition error.
  */
@@ -114,7 +100,7 @@ export async function getMailer(db: DB = primaryDb()): Promise<{
 } | null> {
   const cfg = await loadSmtpConfig(db);
   if (!cfg) return null;
-  const t = transporterFor(cfg);
+  const t = buildTransporter(cfg);
   const from = mailFrom(cfg);
   return {
     from,
@@ -129,6 +115,7 @@ export type BrandedMailResult =
   | { ok: true; subject: string; bodyText: string; bodyHtml: string; messageId: string | null }
   | {
       ok: false;
+      retryable?: boolean;
       reason: string;
       subject: string;
       bodyText: string;
@@ -158,9 +145,7 @@ export async function sendBrandedMail(
 
   const cfg = opts.inlineConfig ?? (await loadSmtpConfig(db));
   if (!cfg) return { ok: false, reason: "smtp_not_configured", messageId: null, ...base };
-  // Inline configs skip the transporter cache: the signature would match a
-  // saved config and we'd accidentally reuse the wrong transport.
-  const t = opts.inlineConfig ? buildTransporter(cfg) : transporterFor(cfg);
+  const t = buildTransporter(cfg);
   try {
     const info = await t.sendMail({
       from: mailFrom(cfg),
@@ -172,7 +157,27 @@ export async function sendBrandedMail(
     });
     return { ok: true, messageId: normalizeMessageId(info?.messageId), ...base };
   } catch (err) {
-    return { ok: false, reason: (err as Error).message, messageId: null, ...base };
+    const failure = err as {
+      code?: string;
+      syscall?: string;
+      timeoutType?: string;
+      responseCode?: number;
+    };
+    // CONN also labels disconnects after DATA. Only retry known pre-delivery failures or explicit temporary rejection.
+    const retryable =
+      ["CONNECT_TIMEOUT", "GREETING_TIMEOUT", "UPGRADE_TIMEOUT"].includes(
+        failure.timeoutType ?? "",
+      ) ||
+      failure.code === "EDNS" ||
+      failure.syscall === "connect" ||
+      (failure.responseCode != null && failure.responseCode >= 400 && failure.responseCode < 500);
+    return {
+      ok: false,
+      retryable,
+      reason: failure.code?.match(/^E[A-Z_]+$/)?.[0] ?? "SMTP_ERROR",
+      messageId: null,
+      ...base,
+    };
   }
 }
 

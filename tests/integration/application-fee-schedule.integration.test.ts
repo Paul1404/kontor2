@@ -348,6 +348,7 @@ describe.skipIf(!process.env.DATABASE_URL?.includes("svuwv_test"))(
         call(
           appRouter.applications.submit,
           {
+            submissionId: crypto.randomUUID(),
             vorname: "Demo",
             nachname: "Schedule",
             geburtsdatum: "1990-06-01",

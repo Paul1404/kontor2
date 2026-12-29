@@ -4,6 +4,7 @@ import { type DB, dbForTenant } from "~/server/db/client";
 import { installShutdownBridge } from "~/server/lib/lifecycle";
 import { registerDbLogSink } from "~/server/lib/log-sink-db";
 import { logger } from "~/server/lib/logger";
+import { startApplicationScheduler } from "~/server/mail/application-scheduler";
 import { startBirthdayScheduler } from "~/server/mail/birthday-scheduler";
 import { startSnapshotScheduler } from "~/server/snapshots/scheduler";
 import { ensureTenantRegistryLoader } from "~/server/tenants/load";
@@ -42,6 +43,7 @@ export async function createContext(request: Request): Promise<AppContext> {
     }
     try {
       startSnapshotScheduler();
+      startApplicationScheduler();
       startBirthdayScheduler();
     } catch (err) {
       logger.error("failed to start snapshot scheduler", {

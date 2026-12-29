@@ -416,3 +416,14 @@ Nach dem fälligen regulären Einzug gilt für Jahresbetrag und Vergleich nur
 das gebuchte Soll. Mögliche Nachberechnungen bleiben separat. Die Schnittstelle
 `/api/rendant` liefert nur Jahressummen in Cent für `svu.kontor2.com`.
 `SVU_REVENUE_KEY` ist ein eigener, mit Rendant geteilter Laufzeitschlüssel.
+
+## Online application delivery
+
+Keep the random submission ID across retries and draft reloads. A replay must
+return the original receipt without issuing another token. The application,
+file references, encrypted receipt and per-recipient jobs commit together.
+Only new submissions enqueue mail. Never seed jobs from historical failures.
+Run workers with the tenant keyring. Retry only proven pre-delivery failures
+or explicit temporary rejections. An interrupted SMTP handoff needs review.
+On Edge, mail.pdcd.net uses TCP 465 and 993 plus local DNAT to 10465 and
+10993 on the three mail frontends. Verify with TLS and transporter.verify().
