@@ -87,6 +87,7 @@ function paragraphBlocks(text: string): MailBlock[] {
 export async function sendApplicationMails(
   db: DB,
   opts: {
+    audience?: "applicant" | "club";
     vereinsname: string;
     applicantEmail: string | null;
     applicantName: string;
@@ -97,70 +98,78 @@ export async function sendApplicationMails(
     uploadUrl?: string | null;
     pdf: MailAttachment;
   },
-): Promise<{ applicantSent: boolean; clubSent: boolean; records: EmailLogEntry[] }> {
+): Promise<{
+  applicantSent: boolean;
+  clubSent: boolean;
+  retryable: boolean;
+  records: EmailLogEntry[];
+}> {
+  let retryable = false;
   let applicantSent = false;
   let clubSent = false;
   const records: EmailLogEntry[] = [];
 
   const applicantSubject = `${opts.vereinsname}: Ihre Beitrittserklärung`;
-  if (opts.applicantEmail) {
-    const res = await sendBrandedMail(db, {
-      to: opts.applicantEmail,
-      subject: applicantSubject,
-      attachments: [opts.pdf],
-      document: {
-        preheader: `Ihr Aufnahmeantrag ${opts.antragsnummer} ist eingegangen.`,
-        subline: "Aufnahmeantrag",
-        greeting: `Hallo ${opts.applicantName},`,
-        blocks: [
-          {
-            kind: "paragraph",
-            text: "vielen Dank für Ihren Aufnahmeantrag. Er ist bei uns eingegangen.",
-          },
-          { kind: "callout", label: "Antragsnummer", value: opts.antragsnummer },
-          { kind: "button", label: "Aktuellen Stand ansehen", url: opts.statusUrl },
-          ...(opts.uploadUrl
-            ? ([
-                {
-                  kind: "paragraph",
-                  text: "Bitte drucken Sie die angehängte Beitrittserklärung aus, unterschreiben Sie sie und laden Sie den Scan wieder hoch.",
-                },
-                { kind: "button", label: "Unterschrift hochladen", url: opts.uploadUrl },
-                { kind: "note", text: "Der Upload-Link ist 30 Tage gültig." },
-              ] as MailBlock[])
-            : []),
-          {
-            kind: "note",
-            text: "Die ausgefüllte Beitrittserklärung finden Sie im Anhang.",
-          },
-        ],
-      },
-    });
-    applicantSent = res.ok;
-    if (!res.ok && res.reason !== "smtp_not_configured") {
-      logger.warn("application.mail.applicant_failed", { reason: res.reason });
+  if (opts.audience !== "club") {
+    if (opts.applicantEmail) {
+      const res = await sendBrandedMail(db, {
+        to: opts.applicantEmail,
+        subject: applicantSubject,
+        attachments: [opts.pdf],
+        document: {
+          preheader: `Ihr Aufnahmeantrag ${opts.antragsnummer} ist eingegangen.`,
+          subline: "Aufnahmeantrag",
+          greeting: `Hallo ${opts.applicantName},`,
+          blocks: [
+            {
+              kind: "paragraph",
+              text: "vielen Dank für Ihren Aufnahmeantrag. Er ist bei uns eingegangen.",
+            },
+            { kind: "callout", label: "Antragsnummer", value: opts.antragsnummer },
+            { kind: "button", label: "Aktuellen Stand ansehen", url: opts.statusUrl },
+            ...(opts.uploadUrl
+              ? ([
+                  {
+                    kind: "paragraph",
+                    text: "Bitte drucken Sie die angehängte Beitrittserklärung aus, unterschreiben Sie sie und laden Sie den Scan wieder hoch.",
+                  },
+                  { kind: "button", label: "Unterschrift hochladen", url: opts.uploadUrl },
+                  { kind: "note", text: "Der Upload-Link ist 30 Tage gültig." },
+                ] as MailBlock[])
+              : []),
+            {
+              kind: "note",
+              text: "Die ausgefüllte Beitrittserklärung finden Sie im Anhang.",
+            },
+          ],
+        },
+      });
+      applicantSent = res.ok;
+      retryable = !res.ok && !!res.retryable;
+      if (!res.ok && res.reason !== "smtp_not_configured") {
+        logger.warn("application.mail.applicant_failed", { reason: res.reason });
+      }
+      records.push({
+        kind: EMAIL_KIND.antragConfirmation,
+        status: res.ok ? "sent" : res.reason === "smtp_not_configured" ? "skipped" : "failed",
+        recipient: opts.applicantEmail,
+        subject: applicantSubject,
+        bodyText: res.bodyText,
+        bodyHtml: res.bodyHtml,
+        messageId: res.messageId,
+        attachmentNames: [opts.pdf.filename],
+        detail: res.ok ? null : res.reason,
+      });
+    } else {
+      records.push({
+        kind: EMAIL_KIND.antragConfirmation,
+        status: "skipped",
+        subject: applicantSubject,
+        detail: "no_recipient",
+      });
     }
-    records.push({
-      kind: EMAIL_KIND.antragConfirmation,
-      status: res.ok ? "sent" : res.reason === "smtp_not_configured" ? "skipped" : "failed",
-      recipient: opts.applicantEmail,
-      subject: applicantSubject,
-      bodyText: res.bodyText,
-      bodyHtml: res.bodyHtml,
-      messageId: res.messageId,
-      attachmentNames: [opts.pdf.filename],
-      detail: res.ok ? null : res.reason,
-    });
-  } else {
-    records.push({
-      kind: EMAIL_KIND.antragConfirmation,
-      status: "skipped",
-      subject: applicantSubject,
-      detail: "no_recipient",
-    });
   }
-
-  if (opts.notifyClub) {
+  if (opts.notifyClub && opts.audience !== "applicant") {
     const clubSubject = `Neuer Aufnahmeantrag: ${opts.applicantName} (${opts.antragsnummer})`;
     if (opts.clubEmail) {
       const res = await sendBrandedMail(db, {
@@ -189,6 +198,7 @@ export async function sendApplicationMails(
         },
       });
       clubSent = res.ok;
+      retryable = !res.ok && !!res.retryable;
       if (!res.ok && res.reason !== "smtp_not_configured") {
         logger.warn("application.mail.club_failed", { reason: res.reason });
       }
@@ -213,5 +223,5 @@ export async function sendApplicationMails(
     }
   }
 
-  return { applicantSent, clubSent, records };
+  return { applicantSent, clubSent, retryable, records };
 }

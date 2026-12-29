@@ -51,6 +51,8 @@ import { membersTable } from "~/server/db/schema/members";
 import {
   type AntragKind,
   type AntragStatus,
+  applicationOutbox,
+  applicationReceipts,
   type MembershipApplication,
   membershipApplicationFilesTable,
   membershipApplicationsTable,
@@ -130,6 +132,7 @@ const KindInput = v.object({
 });
 
 const SubmitInput = v.object({
+  submissionId: v.pipe(v.string(), v.uuid()),
   expectedAnnualFee: v.pipe(v.string(), v.regex(/^\d+(\.\d{1,2})?$/)),
   geschlecht: v.optional(v.nullable(ANRede), null),
   vorname: Name,
@@ -1375,190 +1378,219 @@ export const applicationsRouter = {
 
   /** Submit a new membership application. Public, rate-limited. */
   submit: publicProc.input(SubmitInput).handler(async ({ context, input }) => {
-    const applicationAt = new Date();
-    const limit = await rateLimit({
-      key: `antrag-submit:${clientIp(context.headers)}`,
-      limit: 5,
-      windowSeconds: 600,
-    });
-    if (!limit.allowed) {
-      throw new ORPCError("TOO_MANY_REQUESTS", {
-        message: "Zu viele Anträge. Bitte versuchen Sie es in einigen Minuten erneut.",
+    const key = createHash("sha256").update(input.submissionId).digest("hex");
+    // A restored draft needs a fresh signature. The original signed document stays authoritative.
+    const fingerprint = createHash("sha256")
+      .update(JSON.stringify({ ...input, unterschriftBase64: !!input.unterschriftBase64 }))
+      .digest("hex");
+    return context.db.transaction(async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${key}, 0))`);
+      const [receipt] = await tx
+        .select({
+          fingerprint: applicationReceipts.fingerprint,
+          statusUrl: applicationReceipts.statusUrl,
+          antragsnummer: membershipApplicationsTable.antragsnummer,
+        })
+        .from(applicationReceipts)
+        .innerJoin(
+          membershipApplicationsTable,
+          eq(applicationReceipts.applicationId, membershipApplicationsTable.id),
+        )
+        .where(eq(applicationReceipts.id, key));
+      if (receipt) {
+        if (receipt.fingerprint !== fingerprint || !receipt.statusUrl)
+          throw new ORPCError("CONFLICT", {
+            message:
+              "Für diesen Vorgang liegt bereits ein Antrag vor. Bitte prüfen Sie den Eingang beim Verein.",
+          });
+        return { antragsnummer: receipt.antragsnummer, statusUrl: receipt.statusUrl };
+      }
+      const applicationAt = new Date();
+      const limit = await rateLimit({
+        key: `antrag-submit:${clientIp(context.headers)}`,
+        limit: 5,
+        windowSeconds: 600,
       });
-    }
+      if (!limit.allowed) {
+        throw new ORPCError("TOO_MANY_REQUESTS", {
+          message: "Zu viele Anträge. Bitte versuchen Sie es in einigen Minuten erneut.",
+        });
+      }
 
-    if (!input.datenschutzAccepted || !input.satzungAccepted) {
-      throw new ORPCError("VALIDATION_FAILED", {
-        message: "Datenschutzerklärung und Satzung müssen akzeptiert werden.",
+      if (!input.datenschutzAccepted || !input.satzungAccepted) {
+        throw new ORPCError("VALIDATION_FAILED", {
+          message: "Datenschutzerklärung und Satzung müssen akzeptiert werden.",
+        });
+      }
+
+      const fail = (message: string) => {
+        throw new ORPCError("VALIDATION_FAILED", { message });
+      };
+      const mainNameErrors = [
+        validateNameMessage(input.vorname, "Vorname"),
+        validateNameMessage(input.nachname, "Nachname"),
+      ].filter(Boolean);
+      if (mainNameErrors[0]) fail(mainNameErrors[0]);
+      const dobMessage = validatePastDateMessage(input.geburtsdatum, "Geburtsdatum", {
+        maxAge: 120,
       });
-    }
+      if (dobMessage) fail(dobMessage);
 
-    const fail = (message: string) => {
-      throw new ORPCError("VALIDATION_FAILED", { message });
-    };
-    const mainNameErrors = [
-      validateNameMessage(input.vorname, "Vorname"),
-      validateNameMessage(input.nachname, "Nachname"),
-    ].filter(Boolean);
-    if (mainNameErrors[0]) fail(mainNameErrors[0]);
-    const dobMessage = validatePastDateMessage(input.geburtsdatum, "Geburtsdatum", {
-      maxAge: 120,
-    });
-    if (dobMessage) fail(dobMessage);
+      const dob = parseISODate(input.geburtsdatum);
+      if (Number.isNaN(dob.getTime()) || dob >= new Date()) {
+        throw new ORPCError("VALIDATION_FAILED", { message: "Geburtsdatum ungültig." });
+      }
+      if (realAge(dob) > 120) {
+        throw new ORPCError("VALIDATION_FAILED", { message: "Geburtsdatum ungültig." });
+      }
 
-    const dob = parseISODate(input.geburtsdatum);
-    if (Number.isNaN(dob.getTime()) || dob >= new Date()) {
-      throw new ORPCError("VALIDATION_FAILED", { message: "Geburtsdatum ungültig." });
-    }
-    if (realAge(dob) > 120) {
-      throw new ORPCError("VALIDATION_FAILED", { message: "Geburtsdatum ungültig." });
-    }
-
-    const hasChildren = (input.kinder ?? []).length > 0;
-    const hasPartner =
-      (input.partnerVorname ?? "").trim().length >= 2 &&
-      (input.partnerNachname ?? "").trim().length >= 2;
-    const [org] = await context.db.select().from(organizationSettingsTable).limit(1);
-    if (!org) {
-      throw new ORPCError("BAD_REQUEST", {
-        message: "Der Verein hat das Antragsformular noch nicht eingerichtet.",
+      const hasChildren = (input.kinder ?? []).length > 0;
+      const hasPartner =
+        (input.partnerVorname ?? "").trim().length >= 2 &&
+        (input.partnerNachname ?? "").trim().length >= 2;
+      const [org] = await tx.select().from(organizationSettingsTable).limit(1);
+      if (!org) {
+        throw new ORPCError("BAD_REQUEST", {
+          message: "Der Verein hat das Antragsformular noch nicht eingerichtet.",
+        });
+      }
+      const tenantPolicy = normalizeTenantPolicy(org.tenantPolicy);
+      const antragstyp = detectAntragstyp({
+        geburtsdatum: dob,
+        hasChildren,
+        hasPartner,
+        familyPartnerRequired: tenantPolicy.familyPartnerRequired,
       });
-    }
-    const tenantPolicy = normalizeTenantPolicy(org.tenantPolicy);
-    const antragstyp = detectAntragstyp({
-      geburtsdatum: dob,
-      hasChildren,
-      hasPartner,
-      familyPartnerRequired: tenantPolicy.familyPartnerRequired,
-    });
-    const kategorie = mitgliedschaftTypFor(
-      antragstyp,
-      dob,
-      altersgrenzenOf(org, applicationAt),
-      applicationAt,
-    );
-
-    if (antragstyp === "kind") {
-      const gv = validateNameMessage(
-        input.erziehungsberechtigterVorname ?? "",
-        "Vorname der gesetzlichen Vertretung",
+      const kategorie = mitgliedschaftTypFor(
+        antragstyp,
+        dob,
+        altersgrenzenOf(org, applicationAt),
+        applicationAt,
       );
-      if (gv) fail(gv);
-      const gn = validateNameMessage(
-        input.erziehungsberechtigterNachname ?? "",
-        "Nachname der gesetzlichen Vertretung",
-      );
-      if (gn) fail(gn);
-    }
 
-    if (!input.strasse?.trim() || input.strasse.trim().length < 3) {
-      fail("Bitte eine vollständige Straße angeben.");
-    }
-    const plzMessage = validatePlzMessage(input.plz ?? "");
-    if (plzMessage) fail(plzMessage);
-    if (!input.ort?.trim() || input.ort.trim().length < 2) fail("Ort ist erforderlich.");
-    const phoneMessage = validatePhoneMessage(input.telefon ?? "", input.telefonOptOut);
-    if (phoneMessage) fail(phoneMessage);
-
-    const iban = normalizeIban(input.iban);
-    const ibanMessage = validateIbanMessage(iban);
-    if (ibanMessage || !validateIban(iban)) fail(ibanMessage ?? "IBAN ungültig.");
-    const bicMessage = validateBicMessage(input.bic);
-    if (bicMessage) fail(bicMessage);
-
-    if (hasChildren) {
-      if (tenantPolicy.familyPartnerRequired && !hasPartner) {
-        fail(
-          "Für die Familienmitgliedschaft ist ein Partner oder zweites Elternteil erforderlich.",
+      if (antragstyp === "kind") {
+        const gv = validateNameMessage(
+          input.erziehungsberechtigterVorname ?? "",
+          "Vorname der gesetzlichen Vertretung",
         );
-      }
-      if (hasPartner) {
-        const pv = validateNameMessage(input.partnerVorname ?? "", "Vorname des Partners");
-        if (pv) fail(pv);
-        const pn = validateNameMessage(input.partnerNachname ?? "", "Nachname des Partners");
-        if (pn) fail(pn);
-        const pd = validatePastDateMessage(
-          input.partnerGeburtsdatum ?? "",
-          "Geburtsdatum des Partners",
-          { maxAge: 120 },
+        if (gv) fail(gv);
+        const gn = validateNameMessage(
+          input.erziehungsberechtigterNachname ?? "",
+          "Nachname der gesetzlichen Vertretung",
         );
-        if (pd) fail(pd);
-        if ((realAgeFromIso(input.partnerGeburtsdatum ?? "") ?? 0) < 18) {
-          fail("Partner oder zweites Elternteil muss volljährig sein.");
-        }
+        if (gn) fail(gn);
       }
-      for (const [idx, kind] of (input.kinder ?? []).entries()) {
-        const kv = validateNameMessage(kind.vorname, `Vorname von Kind ${idx + 1}`);
-        if (kv) fail(kv);
-        const kn = validateNameMessage(kind.nachname, `Nachname von Kind ${idx + 1}`);
-        if (kn) fail(kn);
-        const kd = validatePastDateMessage(kind.geburtsdatum, `Geburtsdatum von Kind ${idx + 1}`);
-        if (kd) fail(kd);
-        if ((realAgeFromIso(kind.geburtsdatum) ?? 99) > tenantPolicy.familyChildMaxAge) {
-          fail(`Kind ${idx + 1} darf höchstens ${tenantPolicy.familyChildMaxAge} Jahre alt sein.`);
-        }
-        if (tenantPolicy.departmentPerPersonRequired && kind.abteilungen.length === 0) {
-          fail(`Für Kind ${idx + 1} muss mindestens eine Abteilung gewählt werden.`);
-        }
-      }
-    }
 
-    // Resolve + validate Abteilungen (active only). Snapshot names for the PDF.
-    const allAbtIds = [
-      ...new Set([
-        ...input.abteilungen,
-        ...input.partnerAbteilungen,
-        ...(input.kinder ?? []).flatMap((k) => k.abteilungen),
-      ]),
-    ];
-    const abtNames = await loadActiveAbteilungen(context.db, allAbtIds);
-    for (const id of input.abteilungen) {
-      if (!abtNames.has(id)) {
-        throw new ORPCError("VALIDATION_FAILED", { message: "Ungültige Abteilung." });
+      if (!input.strasse?.trim() || input.strasse.trim().length < 3) {
+        fail("Bitte eine vollständige Straße angeben.");
       }
-    }
-    for (const id of input.partnerAbteilungen) {
-      if (!abtNames.has(id)) {
-        throw new ORPCError("VALIDATION_FAILED", { message: "Ungültige Partner-Abteilung." });
+      const plzMessage = validatePlzMessage(input.plz ?? "");
+      if (plzMessage) fail(plzMessage);
+      if (!input.ort?.trim() || input.ort.trim().length < 2) fail("Ort ist erforderlich.");
+      const phoneMessage = validatePhoneMessage(input.telefon ?? "", input.telefonOptOut);
+      if (phoneMessage) fail(phoneMessage);
+
+      const iban = normalizeIban(input.iban);
+      const ibanMessage = validateIbanMessage(iban);
+      if (ibanMessage || !validateIban(iban)) fail(ibanMessage ?? "IBAN ungültig.");
+      const bicMessage = validateBicMessage(input.bic);
+      if (bicMessage) fail(bicMessage);
+
+      if (hasChildren) {
+        if (tenantPolicy.familyPartnerRequired && !hasPartner) {
+          fail(
+            "Für die Familienmitgliedschaft ist ein Partner oder zweites Elternteil erforderlich.",
+          );
+        }
+        if (hasPartner) {
+          const pv = validateNameMessage(input.partnerVorname ?? "", "Vorname des Partners");
+          if (pv) fail(pv);
+          const pn = validateNameMessage(input.partnerNachname ?? "", "Nachname des Partners");
+          if (pn) fail(pn);
+          const pd = validatePastDateMessage(
+            input.partnerGeburtsdatum ?? "",
+            "Geburtsdatum des Partners",
+            { maxAge: 120 },
+          );
+          if (pd) fail(pd);
+          if ((realAgeFromIso(input.partnerGeburtsdatum ?? "") ?? 0) < 18) {
+            fail("Partner oder zweites Elternteil muss volljährig sein.");
+          }
+        }
+        for (const [idx, kind] of (input.kinder ?? []).entries()) {
+          const kv = validateNameMessage(kind.vorname, `Vorname von Kind ${idx + 1}`);
+          if (kv) fail(kv);
+          const kn = validateNameMessage(kind.nachname, `Nachname von Kind ${idx + 1}`);
+          if (kn) fail(kn);
+          const kd = validatePastDateMessage(kind.geburtsdatum, `Geburtsdatum von Kind ${idx + 1}`);
+          if (kd) fail(kd);
+          if ((realAgeFromIso(kind.geburtsdatum) ?? 99) > tenantPolicy.familyChildMaxAge) {
+            fail(
+              `Kind ${idx + 1} darf höchstens ${tenantPolicy.familyChildMaxAge} Jahre alt sein.`,
+            );
+          }
+          if (tenantPolicy.departmentPerPersonRequired && kind.abteilungen.length === 0) {
+            fail(`Für Kind ${idx + 1} muss mindestens eine Abteilung gewählt werden.`);
+          }
+        }
       }
-    }
-    for (const kind of input.kinder ?? []) {
-      for (const id of kind.abteilungen) {
+
+      // Resolve + validate Abteilungen (active only). Snapshot names for the PDF.
+      const allAbtIds = [
+        ...new Set([
+          ...input.abteilungen,
+          ...input.partnerAbteilungen,
+          ...(input.kinder ?? []).flatMap((k) => k.abteilungen),
+        ]),
+      ];
+      const abtNames = await loadActiveAbteilungen(tx, allAbtIds);
+      for (const id of input.abteilungen) {
         if (!abtNames.has(id)) {
-          throw new ORPCError("VALIDATION_FAILED", { message: "Ungültige Kinder-Abteilung." });
+          throw new ORPCError("VALIDATION_FAILED", { message: "Ungültige Abteilung." });
         }
       }
-    }
+      for (const id of input.partnerAbteilungen) {
+        if (!abtNames.has(id)) {
+          throw new ORPCError("VALIDATION_FAILED", { message: "Ungültige Partner-Abteilung." });
+        }
+      }
+      for (const kind of input.kinder ?? []) {
+        for (const id of kind.abteilungen) {
+          if (!abtNames.has(id)) {
+            throw new ORPCError("VALIDATION_FAILED", { message: "Ungültige Kinder-Abteilung." });
+          }
+        }
+      }
 
-    const fee = await resolveApplicationFee(context.db, {
-      kategorie,
-      elternteilMitglied: input.elternteilMitglied,
-      ...applicationFeeSettings(org, applicationAt),
-    });
-    if (input.expectedAnnualFee != null && Number(input.expectedAnnualFee) !== Number(fee.betrag)) {
-      throw new ORPCError("CONFLICT", {
-        message:
-          "Der Beitrag hat sich geändert. Bitte prüfen und bestätigen Sie den aktuellen Beitrag erneut.",
+      const fee = await resolveApplicationFee(tx, {
+        kategorie,
+        elternteilMitglied: input.elternteilMitglied,
+        ...applicationFeeSettings(org, applicationAt),
       });
-    }
-    const year = Number(applicationFeeDay(applicationAt).slice(0, 4));
-    const geschlecht: "m" | "w" | "unbekannt" | null = input.geschlecht
-      ? (GESCHLECHT_MAP[input.geschlecht] ?? "unbekannt")
-      : null;
-    const signature = input.unterschriftBase64 ? parseDataUri(input.unterschriftBase64) : null;
-    if (
-      input.unterschriftBase64 &&
-      (!signature ||
-        !["image/png", "image/jpeg"].includes(signature.mime) ||
-        signature.body.byteLength === 0)
-    ) {
-      fail("Die Unterschrift muss ein gültiges PNG- oder JPEG-Bild sein.");
-    }
-    const hasSignature = signature !== null;
+      if (
+        input.expectedAnnualFee != null &&
+        Number(input.expectedAnnualFee) !== Number(fee.betrag)
+      ) {
+        throw new ORPCError("CONFLICT", {
+          message:
+            "Der Beitrag hat sich geändert. Bitte prüfen und bestätigen Sie den aktuellen Beitrag erneut.",
+        });
+      }
+      const year = Number(applicationFeeDay(applicationAt).slice(0, 4));
+      const geschlecht: "m" | "w" | "unbekannt" | null = input.geschlecht
+        ? (GESCHLECHT_MAP[input.geschlecht] ?? "unbekannt")
+        : null;
+      const signature = input.unterschriftBase64 ? parseDataUri(input.unterschriftBase64) : null;
+      if (
+        input.unterschriftBase64 &&
+        (!signature ||
+          !["image/png", "image/jpeg"].includes(signature.mime) ||
+          signature.body.byteLength === 0)
+      ) {
+        fail("Die Unterschrift muss ein gültiges PNG- oder JPEG-Bild sein.");
+      }
+      const hasSignature = signature !== null;
 
-    // Insert the row (+ mint the reference) atomically. PDF/file/mail happen
-    // post-commit and are best-effort so an SMTP/S3 blip never loses an antrag.
-    const inserted = await context.db.transaction(async (tx) => {
       const antragsnummer = await allocateDocRef(tx, "ANT", year);
       const mandatsreferenz = `${org.mandatsreferenzPrefix}${year}-${refSuffix(antragsnummer)}`;
       const [row] = await tx
@@ -1566,8 +1598,6 @@ export const applicationsRouter = {
         .values({
           antragsnummer,
           antragstyp,
-          // Document storage happens after the row commit. Only advance the
-          // workflow once the PDF and its file record are durable.
           status: "neu",
           source: "online",
           mitgliedschaftTyp: kategorie,
@@ -1614,147 +1644,145 @@ export const applicationsRouter = {
         });
       if (!row) throw new ORPCError("INTERNAL_SERVER_ERROR", { message: "Anlage fehlgeschlagen." });
       const statusToken = await issueStatusToken(tx, { applicationId: row.id });
-      return { ...row, statusToken: statusToken.rawToken };
-    });
-
-    // Render the Beitrittserklärung PDF, store it, optionally issue an upload
-    // token, then email applicant + club. All best-effort.
-    let uploadUrl: string | null = null;
-    try {
-      const model = buildBeitrittModel({
-        antragsnummer: inserted.antragsnummer,
-        antragstyp,
-        geschlecht,
-        vorname: input.vorname,
-        nachname: input.nachname,
-        geburtsdatum: dob,
-        strasse: input.strasse,
-        hausnummer: input.hausnummer,
-        plz: input.plz,
-        ort: input.ort,
-        telefon: input.telefon,
-        email: input.email,
-        erziehungsberechtigterVorname: input.erziehungsberechtigterVorname,
-        erziehungsberechtigterNachname: input.erziehungsberechtigterNachname,
-        partnerVorname: input.partnerVorname,
-        partnerNachname: input.partnerNachname,
-        partnerGeburtsdatum: input.partnerGeburtsdatum
-          ? parseISODate(input.partnerGeburtsdatum)
-          : null,
-        partnerAbteilungen: input.partnerAbteilungen.map((id) => abtNames.get(id) ?? id),
-        kinder: (input.kinder ?? []).map((k) => ({
-          ...k,
-          abteilungen: k.abteilungen.map((id) => abtNames.get(id) ?? id),
-        })),
-        abteilungen: input.abteilungen.map((id) => abtNames.get(id) ?? id),
-        mitgliedschaftLabel: fee.label,
-        jahresbeitrag: fee.betrag,
-        kontoinhaber: input.kontoinhaber,
-        ibanFormatted: formatIbanGrouped(iban),
-        bic: input.bic ? input.bic.toUpperCase().replace(/\s+/g, "") : null,
-        kreditinstitut: input.kreditinstitut,
-        mandatsreferenz: inserted.mandatsreferenz,
-        consentAt: new Date(),
-        signatureDataUri: input.unterschriftBase64 ?? null,
-        club: {
-          vereinsname: org.vereinsname,
-          ort: org.anschriftOrt ?? "",
-          anschriftStrasse: org.anschriftStrasse,
-          anschriftPlz: org.anschriftPlz,
-          anschriftOrt: org.anschriftOrt,
-          kontaktEmail: org.mitgliedschaftEmail ?? org.kontaktEmail,
-          kontaktTelefon: org.kontaktTelefon,
-          glaeubigerId: org.glaeubigerId,
-          datenschutzUrl: org.datenschutzUrl,
-          satzungUrl: org.satzungUrl,
-          logoDataUri: resolveClubLogo(org.logo),
-        },
-      });
-      const { base64 } = await renderPdfBase64(BeitrittserklaerungDocument({ model }));
-      const pdf = Buffer.from(base64, "base64");
-      const s3Key = `applications/${inserted.id}/${inserted.antragsnummer}.pdf`;
-      await putObject({ key: s3Key, body: pdf, contentType: "application/pdf" });
-      await context.db.insert(membershipApplicationFilesTable).values({
-        applicationId: inserted.id,
-        kind: hasSignature ? "signed_scan" : "generated_pdf",
-        s3Key,
-        filename: `Beitrittserklaerung-${inserted.antragsnummer}.pdf`,
-        mimeType: "application/pdf",
-        sizeBytes: pdf.byteLength,
-      });
-      if (hasSignature) {
-        await context.db
-          .update(membershipApplicationsTable)
-          .set({ status: "dokument_hochgeladen", updatedAt: new Date() })
-          .where(eq(membershipApplicationsTable.id, inserted.id));
-      }
-
-      // Keep the raw inline signature on its own so the genehmigte PDF can
-      // re-embed it later next to the Vorstands-Gegenzeichnung.
-      if (signature) {
-        const sigKey = `applications/${inserted.id}/signature.${signature.mime === "image/jpeg" ? "jpg" : "png"}`;
-        await putObject({ key: sigKey, body: signature.body, contentType: signature.mime });
-        await context.db.insert(membershipApplicationFilesTable).values({
+      const inserted = { ...row, statusToken: statusToken.rawToken };
+      const stored: string[] = [];
+      let uploadUrl: string | null = null;
+      try {
+        const model = buildBeitrittModel({
+          antragsnummer: inserted.antragsnummer,
+          antragstyp,
+          geschlecht,
+          vorname: input.vorname,
+          nachname: input.nachname,
+          geburtsdatum: dob,
+          strasse: input.strasse,
+          hausnummer: input.hausnummer,
+          plz: input.plz,
+          ort: input.ort,
+          telefon: input.telefon,
+          email: input.email,
+          erziehungsberechtigterVorname: input.erziehungsberechtigterVorname,
+          erziehungsberechtigterNachname: input.erziehungsberechtigterNachname,
+          partnerVorname: input.partnerVorname,
+          partnerNachname: input.partnerNachname,
+          partnerGeburtsdatum: input.partnerGeburtsdatum
+            ? parseISODate(input.partnerGeburtsdatum)
+            : null,
+          partnerAbteilungen: input.partnerAbteilungen.map((id) => abtNames.get(id) ?? id),
+          kinder: (input.kinder ?? []).map((k) => ({
+            ...k,
+            abteilungen: k.abteilungen.map((id) => abtNames.get(id) ?? id),
+          })),
+          abteilungen: input.abteilungen.map((id) => abtNames.get(id) ?? id),
+          mitgliedschaftLabel: fee.label,
+          jahresbeitrag: fee.betrag,
+          kontoinhaber: input.kontoinhaber,
+          ibanFormatted: formatIbanGrouped(iban),
+          bic: input.bic ? input.bic.toUpperCase().replace(/\s+/g, "") : null,
+          kreditinstitut: input.kreditinstitut,
+          mandatsreferenz: inserted.mandatsreferenz,
+          consentAt: new Date(),
+          signatureDataUri: input.unterschriftBase64 ?? null,
+          club: {
+            vereinsname: org.vereinsname,
+            ort: org.anschriftOrt ?? "",
+            anschriftStrasse: org.anschriftStrasse,
+            anschriftPlz: org.anschriftPlz,
+            anschriftOrt: org.anschriftOrt,
+            kontaktEmail: org.mitgliedschaftEmail ?? org.kontaktEmail,
+            kontaktTelefon: org.kontaktTelefon,
+            glaeubigerId: org.glaeubigerId,
+            datenschutzUrl: org.datenschutzUrl,
+            satzungUrl: org.satzungUrl,
+            logoDataUri: resolveClubLogo(org.logo),
+          },
+        });
+        const { base64 } = await renderPdfBase64(BeitrittserklaerungDocument({ model }));
+        const pdf = Buffer.from(base64, "base64");
+        const s3Key = `applications/${inserted.id}/${inserted.antragsnummer}.pdf`;
+        stored.push(s3Key);
+        await putObject({ key: s3Key, body: pdf, contentType: "application/pdf" });
+        await tx.insert(membershipApplicationFilesTable).values({
           applicationId: inserted.id,
-          kind: "signature_image",
-          s3Key: sigKey,
-          filename: `signature-${inserted.antragsnummer}.${signature.mime === "image/jpeg" ? "jpg" : "png"}`,
-          mimeType: signature.mime,
-          sizeBytes: signature.body.byteLength,
+          kind: hasSignature ? "signed_scan" : "generated_pdf",
+          s3Key,
+          filename: `Beitrittserklaerung-${inserted.antragsnummer}.pdf`,
+          mimeType: "application/pdf",
+          sizeBytes: pdf.byteLength,
+        });
+        if (hasSignature) {
+          await tx
+            .update(membershipApplicationsTable)
+            .set({ status: "dokument_hochgeladen", updatedAt: new Date() })
+            .where(eq(membershipApplicationsTable.id, inserted.id));
+        }
+
+        // Keep the raw inline signature on its own so the genehmigte PDF can
+        // re-embed it later next to the Vorstands-Gegenzeichnung.
+        if (signature) {
+          const sigKey = `applications/${inserted.id}/signature.${signature.mime === "image/jpeg" ? "jpg" : "png"}`;
+          stored.push(sigKey);
+          await putObject({ key: sigKey, body: signature.body, contentType: signature.mime });
+          await tx.insert(membershipApplicationFilesTable).values({
+            applicationId: inserted.id,
+            kind: "signature_image",
+            s3Key: sigKey,
+            filename: `signature-${inserted.antragsnummer}.${signature.mime === "image/jpeg" ? "jpg" : "png"}`,
+            mimeType: signature.mime,
+            sizeBytes: signature.body.byteLength,
+          });
+        }
+
+        // Paper path (no inline signature): hand out a 30-day upload link.
+        if (!hasSignature) {
+          const token = await issueUploadToken(tx, { applicationId: inserted.id });
+          uploadUrl = buildUploadUrl(baseUrl(context.tenant), token.rawToken);
+        }
+
+        const clubEmail = org.antragVorstandEmail ?? org.mitgliedschaftEmail ?? org.kontaktEmail;
+        const payload = {
+          vereinsname: org.vereinsname,
+          applicantEmail: input.email,
+          applicantName:
+            antragstyp === "kind"
+              ? `${input.erziehungsberechtigterVorname ?? ""} ${input.erziehungsberechtigterNachname ?? ""}`.trim()
+              : `${input.vorname} ${input.nachname}`.trim(),
+          clubEmail,
+          notifyClub: org.antragBenachrichtigungAktiv,
+          antragsnummer: inserted.antragsnummer,
+          statusUrl: statusUrlFor(context.tenant, inserted.antragsnummer, inserted.statusToken),
+          uploadUrl,
+          s3Key,
+          filename: `Beitrittserklaerung-${inserted.antragsnummer}.pdf`,
+        };
+        await tx
+          .insert(applicationReceipts)
+          .values({ id: key, fingerprint, applicationId: row.id, statusUrl: payload.statusUrl });
+        const audiences: ("applicant" | "club")[] = [];
+        if (input.email) audiences.push("applicant");
+        if (
+          payload.notifyClub &&
+          clubEmail &&
+          clubEmail.trim().toLowerCase() !== input.email?.toLowerCase()
+        )
+          audiences.push("club");
+        if (audiences.length)
+          await tx.insert(applicationOutbox).values(
+            audiences.map((audience) => ({
+              applicationId: row.id,
+              audience,
+              payload: JSON.stringify(payload),
+            })),
+          );
+        return { antragsnummer: row.antragsnummer, statusUrl: payload.statusUrl };
+      } catch {
+        // Only remove this attempt's UUID-scoped objects on a known rollback.
+        await Promise.allSettled(stored.map((key) => deleteObject(key)));
+        throw new ORPCError("INTERNAL_SERVER_ERROR", {
+          message: "Der Antrag konnte nicht gespeichert werden. Bitte versuchen Sie es erneut.",
         });
       }
-
-      // Paper path (no inline signature): hand out a 30-day upload link.
-      if (!hasSignature) {
-        const token = await issueUploadToken(context.db, { applicationId: inserted.id });
-        uploadUrl = buildUploadUrl(baseUrl(context.tenant), token.rawToken);
-      }
-
-      const clubEmail = org.antragVorstandEmail ?? org.mitgliedschaftEmail ?? org.kontaktEmail;
-      const mailRes = await sendApplicationMails(context.db, {
-        vereinsname: org.vereinsname,
-        applicantEmail: input.email,
-        applicantName:
-          antragstyp === "kind"
-            ? `${input.erziehungsberechtigterVorname ?? ""} ${input.erziehungsberechtigterNachname ?? ""}`.trim()
-            : `${input.vorname} ${input.nachname}`.trim(),
-        clubEmail,
-        notifyClub: org.antragBenachrichtigungAktiv,
-        antragsnummer: inserted.antragsnummer,
-        statusUrl: statusUrlFor(context.tenant, inserted.antragsnummer, inserted.statusToken),
-        uploadUrl,
-        pdf: {
-          filename: `Beitrittserklaerung-${inserted.antragsnummer}.pdf`,
-          content: pdf,
-          contentType: "application/pdf",
-        },
-      });
-      if (mailRes.applicantSent || mailRes.clubSent) {
-        await context.db
-          .update(membershipApplicationsTable)
-          .set({ emailSent: true })
-          .where(eq(membershipApplicationsTable.id, inserted.id));
-      }
-      await recordEmail(
-        mailRes.records.map((r) => ({
-          ...r,
-          entityType: "membership_application",
-          entityId: inserted.id,
-          requestId: context.requestId ?? null,
-        })),
-        context.db,
-      );
-    } catch (err) {
-      logger.error("application.submit.post_commit_failed", {
-        antragsnummer: inserted.antragsnummer,
-        error: err instanceof Error ? err.message : String(err),
-      });
-    }
-
-    return {
-      antragsnummer: inserted.antragsnummer,
-      statusUrl: statusUrlFor(context.tenant, inserted.antragsnummer, inserted.statusToken),
-    };
+    });
   }),
 
   /**
@@ -2244,6 +2272,21 @@ export const applicationsRouter = {
         .where(eq(membershipApplicationsTable.id, input.id))
         .limit(1);
       if (!app) throw new ORPCError("NOT_FOUND", { message: "Antrag nicht gefunden." });
+      const [active] = await context.db
+        .select({ id: applicationOutbox.id })
+        .from(applicationOutbox)
+        .where(
+          and(
+            eq(applicationOutbox.applicationId, app.id),
+            inArray(applicationOutbox.state, ["pending", "sending"]),
+          ),
+        )
+        .limit(1);
+      if (active)
+        throw new ORPCError("CONFLICT", {
+          message:
+            "Der automatische Versand läuft noch. Bitte prüfen Sie das Versandprotokoll später erneut.",
+        });
       const [org] = await context.db.select().from(organizationSettingsTable).limit(1);
       if (!org)
         throw new ORPCError("PRECONDITION_FAILED", { message: "Verein nicht eingerichtet." });

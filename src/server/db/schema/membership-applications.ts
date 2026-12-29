@@ -202,3 +202,35 @@ export type MembershipApplicationFile = typeof membershipApplicationFilesTable.$
 export type AntragStatus = (typeof antragStatusEnum.enumValues)[number];
 export type AntragTyp = (typeof antragTypEnum.enumValues)[number];
 export type MitgliedschaftTyp = (typeof mitgliedschaftTypEnum.enumValues)[number];
+
+export const applicationReceipts = pgTable("application_receipts", {
+  id: text("id").primaryKey(),
+  fingerprint: text("fingerprint").notNull(),
+  applicationId: uuid("application_id")
+    .notNull()
+    .references(() => membershipApplicationsTable.id, { onDelete: "cascade" }),
+  statusUrl: encryptedText("status_url"),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const applicationOutbox = pgTable(
+  "application_outbox",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    applicationId: uuid("application_id")
+      .notNull()
+      .references(() => membershipApplicationsTable.id, { onDelete: "cascade" }),
+    audience: text("audience").$type<"applicant" | "club">().notNull(),
+    payload: encryptedText("payload"),
+    state: text("state")
+      .$type<"pending" | "sending" | "sent" | "failed" | "unknown">()
+      .notNull()
+      .default("pending"),
+    attempts: integer("attempts").notNull().default(0),
+    due: timestamp("due", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("application_delivery_uk").on(t.applicationId, t.audience),
+    index("application_delivery_due").on(t.state, t.due),
+  ],
+);

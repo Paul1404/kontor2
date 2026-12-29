@@ -99,6 +99,7 @@ function useMagnetic() {
 // sessionStorage (cleared when the tab closes), keeping the
 // applicant's data off the device long-term. Bank details and the signature
 // stay in memory only and must be entered again after a reload.
+const SUBMISSION_KEY = "kontor2-antrag-submission";
 const DRAFT_KEY = "kontor2-antrag-draft-v2";
 
 type Draft = {
@@ -290,7 +291,7 @@ export function AntragForm() {
 
   // Debounced persistence of the draft after any change.
   useEffect(() => {
-    if (!hydrated) return;
+    if (!hydrated || result) return;
     const t = setTimeout(() => {
       try {
         sessionStorage.setItem(DRAFT_KEY, draftJson);
@@ -301,7 +302,7 @@ export function AntragForm() {
       }
     }, 500);
     return () => clearTimeout(t);
-  }, [draftJson, hydrated]);
+  }, [draftJson, hydrated, result]);
 
   // A changed identity invalidates a previous duplicate acknowledgement.
   // biome-ignore lint/correctness/useExhaustiveDependencies: identity fields only
@@ -396,9 +397,23 @@ export function AntragForm() {
     }
   }, [step, kontoinhaber, payerName]);
 
+  const attempt = useRef<string | null>(null);
+  function submissionId() {
+    if (!attempt.current) {
+      attempt.current = crypto.randomUUID();
+      try {
+        attempt.current = sessionStorage.getItem(SUBMISSION_KEY) || attempt.current;
+        sessionStorage.setItem(SUBMISSION_KEY, attempt.current);
+      } catch {
+        /* The in-memory key still protects retries in this tab. */
+      }
+    }
+    return attempt.current;
+  }
   const submit = useMutation({
     mutationFn: () =>
       orpc.applications.submit({
+        submissionId: submissionId(),
         expectedAnnualFee: fee.data?.jahresbeitrag ?? "",
         geschlecht,
         vorname,
@@ -431,6 +446,7 @@ export function AntragForm() {
       }),
     onSuccess: (res) => {
       try {
+        sessionStorage.removeItem(SUBMISSION_KEY);
         sessionStorage.removeItem(DRAFT_KEY);
       } catch {
         // ignore
@@ -439,7 +455,11 @@ export function AntragForm() {
     },
     onError: (e: unknown) => {
       void fee.refetch();
-      setError(e instanceof Error ? e.message : "Der Antrag konnte nicht gesendet werden.");
+      setError(
+        e instanceof Error
+          ? e.message
+          : "Keine Eingangsbestätigung erhalten. Bitte versuchen Sie es in diesem Formular erneut.",
+      );
     },
   });
 
@@ -1885,8 +1905,10 @@ function SuccessScreen({
     {
       icon: Mail,
       title: "Bestätigung per E-Mail",
-      note: email ? `An ${email}, in wenigen Minuten.` : "In wenigen Minuten.",
-      done: true,
+      note: email
+        ? `Der Versand an ${email} kann sich verzögern. Bitte reichen Sie den Antrag nur einmal ein.`
+        : "Keine E-Mail-Adresse angegeben.",
+      done: false,
     },
     {
       icon: PenLine,

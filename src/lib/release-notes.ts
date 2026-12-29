@@ -41,6 +41,18 @@ export type Release = {
  */
 export const RELEASES: Release[] = [
   {
+    version: "8.0.0",
+    date: "2026-12-29",
+    title: "Online-Anträge",
+    changes: [
+      {
+        category: "fix",
+        description:
+          "Der Antrag ist nach dem Speichern der Unterlagen bestätigt. Die E-Mails folgen separat. Bei einem erneuten Sendeversuch bleibt die Antragsnummer gleich.",
+      },
+    ],
+  },
+  {
     version: "7.2.1",
     date: "2026-12-27",
     changes: [
